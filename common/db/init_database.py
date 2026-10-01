@@ -1696,6 +1696,48 @@ class DatabaseInitializer:
             async with async_engine.begin() as conn:
                 await conn.run_sync(Base.metadata.create_all)
             logger.info(f"数据表创建完成（SQLite，共 {len(Base.metadata.tables)} 张）")
+
+            # 个人版：补充 3 张“仅 DDL、无模型”的表（material_sources 为自动绑卡关键表）
+            _ddl_only = {
+                'xy_material_sources': (
+                    'CREATE TABLE IF NOT EXISTS xy_material_sources ('
+                    ' id INTEGER PRIMARY KEY AUTOINCREMENT,'
+                    ' material_id INTEGER NOT NULL,'
+                    " source_type VARCHAR(32) NOT NULL DEFAULT 'quark',"
+                    " source_account VARCHAR(64) NOT NULL DEFAULT '',"
+                    " source_path VARCHAR(512) NOT NULL DEFAULT '',"
+                    " share_url VARCHAR(512) NOT NULL DEFAULT '',"
+                    " extract_code VARCHAR(64) NOT NULL DEFAULT '',"
+                    ' is_primary INTEGER NOT NULL DEFAULT 1,'
+                    " link_status VARCHAR(16) NOT NULL DEFAULT 'unknown',"
+                    ' last_check_at DATETIME,'
+                    ' created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,'
+                    ' updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)'),
+                'xy_message_filters': (
+                    'CREATE TABLE IF NOT EXISTS xy_message_filters ('
+                    ' id INTEGER PRIMARY KEY AUTOINCREMENT,'
+                    ' account_id VARCHAR(80) NOT NULL,'
+                    ' keyword VARCHAR(255) NOT NULL,'
+                    ' filter_type VARCHAR(20) NOT NULL,'
+                    ' enabled INTEGER DEFAULT 1,'
+                    ' created_at DATETIME DEFAULT CURRENT_TIMESTAMP,'
+                    ' updated_at DATETIME DEFAULT CURRENT_TIMESTAMP)'),
+                'xy_token_cache': (
+                    'CREATE TABLE IF NOT EXISTS xy_token_cache ('
+                    ' id INTEGER PRIMARY KEY AUTOINCREMENT,'
+                    ' user_id VARCHAR(128) NOT NULL,'
+                    ' token TEXT NOT NULL,'
+                    ' device_id VARCHAR(128) NOT NULL,'
+                    ' expire_at DATETIME NOT NULL,'
+                    ' created_at DATETIME DEFAULT CURRENT_TIMESTAMP,'
+                    ' updated_at DATETIME DEFAULT CURRENT_TIMESTAMP)'),
+            }
+            for _t, _ddl in _ddl_only.items():
+                try:
+                    await conn.execute(text(_ddl))
+                    logger.info(f"✓ SQLite 补建表 {_t}")
+                except Exception as _e:
+                    logger.warning(f"✗ SQLite 补建表 {_t} 失败: {_e}")
             return
 
         # 先重命名旧表（如果存在）
