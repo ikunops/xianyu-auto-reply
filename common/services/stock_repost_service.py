@@ -52,7 +52,14 @@ MIN_REPOST_INTERVAL_SECONDS = 1800
 # 闲鱼侧「已售出」商品状态码
 ITEM_STATUS_SOLD_OUT = "-9"
 
-_SOLD_OUT_SQL = """
+_SOLD_OUT_SQL_SQLITE = """
+SELECT a.account_id AS account_str, ci.item_id AS item_id
+FROM xy_catalog_items ci
+JOIN xy_accounts a ON a.id = ci.account_id
+WHERE json_extract(json_extract(ci.metadata, '$.detail'), '$.item_status') = :sold_out
+"""
+
+_SOLD_OUT_SQL_MYSQL = """
 SELECT a.account_id AS account_str, ci.item_id AS item_id
 FROM xy_catalog_items ci
 JOIN xy_accounts a ON a.id = ci.account_id
@@ -63,6 +70,11 @@ WHERE JSON_UNQUOTE(
         )
       ) = :sold_out
 """
+
+import os as _os
+_SOLD_OUT_SQL = (_SOLD_OUT_SQL_SQLITE
+                 if _os.environ.get('DB_BACKEND', '').lower() == 'sqlite'
+                 else _SOLD_OUT_SQL_MYSQL)
 
 _LATEST_PUBLISH_SQL = """
 SELECT p.material_id, p.account_id, p.item_id, p.created_at

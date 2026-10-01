@@ -22,7 +22,6 @@ RUN apt-get update && apt-get install -y curl ca-certificates gcc \
 # 复制项目源码
 COPY common /app/common
 COPY backend-web /app/backend-web
-COPY launcher /app/launcher
 
 # 从pyproject.toml提取并安装依赖
 RUN python -c "\

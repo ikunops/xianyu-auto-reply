@@ -137,17 +137,31 @@ async def _bind_material_card_after_publish(
             if bound:
                 return {"card_bound": 0, "card_bind_message": ""}
 
-            pwd_rows = (
-                await fresh_session.execute(
-                    text(
-                        "SELECT DISTINCT SUBSTRING_INDEX(share_url, '/s/', -1) "
-                        "FROM xy_material_sources "
-                        "WHERE material_id = :mid AND share_url LIKE '%/s/%'"
-                    ),
-                    {"mid": int(material_id)},
-                )
-            ).all()
-            pwds = [str(r[0]).strip('/') for r in pwd_rows if r[0]]
+            from common.core.config import get_settings as _get_settings
+            if _get_settings().is_sqlite:
+                # SQLite 无 SUBSTRING_INDEX：取原链接后按 '/s/' 在 Python 侧取尾段
+                url_rows = (
+                    await fresh_session.execute(
+                        text(
+                            "SELECT share_url FROM xy_material_sources "
+                            "WHERE material_id = :mid AND share_url LIKE '%/s/%'"
+                        ),
+                        {"mid": int(material_id)},
+                    )
+                ).all()
+                pwds = [str(r[0]).split('/s/')[-1].strip('/') for r in url_rows if r[0]]
+            else:
+                pwd_rows = (
+                    await fresh_session.execute(
+                        text(
+                            "SELECT DISTINCT SUBSTRING_INDEX(share_url, '/s/', -1) "
+                            "FROM xy_material_sources "
+                            "WHERE material_id = :mid AND share_url LIKE '%/s/%'"
+                        ),
+                        {"mid": int(material_id)},
+                    )
+                ).all()
+                pwds = [str(r[0]).strip('/') for r in pwd_rows if r[0]]
             if not pwds:
                 return {"card_bound": 0, "card_bind_message": "该素材没有可锚定的分享链接，未自动绑定"}
 
