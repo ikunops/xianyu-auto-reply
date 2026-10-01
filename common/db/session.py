@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import os
+import re
 
 from collections.abc import AsyncGenerator
 
@@ -133,6 +134,40 @@ if settings.is_sqlite:
         echo_pool=False,
         poolclass=_NullPool,
     )
+
+    _MYSQL_FMT_MAP = {'%i': '%M', '%s': '%S'}
+
+    def _rewrite_mysql_sql(sql: str) -> str:
+        if 'INSERT IGNORE' in sql:
+            sql = sql.replace('INSERT IGNORE INTO', 'INSERT OR IGNORE INTO')
+        if 'NOW()' in sql:
+            sql = sql.replace("NOW()", "datetime('now','localtime')")
+        if 'ON DUPLICATE KEY UPDATE' in sql:
+            # upsert 改写：丢弃 ON DUPLICATE 子句（该子句总是语句的最后一段），
+            # 用 INSERT OR REPLACE 实现同键覆盖。适用于缓存/配置类表。
+            sql = re.sub(r'\bON DUPLICATE KEY UPDATE.*$', '', sql, flags=re.S | re.I)
+            sql = sql.replace('INSERT INTO', 'INSERT OR REPLACE INTO', 1)
+            sql = sql.rstrip().rstrip(',').rstrip().rstrip(';')
+        def _df(m):
+            fmt = m.group(2)
+            for k, v in _MYSQL_FMT_MAP.items():
+                fmt = fmt.replace(k, v)
+            return "strftime('%s', %s)" % (fmt, m.group(1))
+        if 'DATE_FORMAT(' in sql:
+            sql = re.sub(r"DATE_FORMAT\(\s*([\w.]+)\s*,\s*'([^']*)'\s*\)", _df, sql, flags=re.I)
+        return sql
+
+    @_sa_event.listens_for(async_engine.sync_engine, 'before_execute', retval=True)
+    def _rewrite_before_execute(conn, clauseelement, multiparams, params, execution_options):
+        try:
+            raw = str(clauseelement)
+        except Exception:
+            return clauseelement, multiparams, params
+        if ('INSERT IGNORE' in raw or 'NOW()' in raw or 'ON DUPLICATE KEY UPDATE' in raw
+                or 'DATE_FORMAT(' in raw):
+            from sqlalchemy import text as _text
+            return _text(_rewrite_mysql_sql(raw)), multiparams, params
+        return clauseelement, multiparams, params
 
     @_sa_event.listens_for(async_engine.sync_engine, "connect")
     def _sqlite_pragmas(dbapi_conn, _rec):

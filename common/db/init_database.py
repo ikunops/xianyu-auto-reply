@@ -27,7 +27,10 @@ from common.db.default_publish_addresses import (
     REMOVED_PUBLISH_ADDRESS_PREFIXES,
     build_default_publish_addresses,
 )
+from common.core.config import get_settings
 from common.db.session import async_engine, async_session_maker
+
+settings = get_settings()
 from common.utils.time_utils import get_beijing_now_naive
 from common.utils.security import generate_secret_key, get_password_hash
 
@@ -1683,7 +1686,18 @@ class DatabaseInitializer:
     async def create_all_tables(self):
         """创建所有数据表"""
         logger.info("开始创建数据表...")
-        
+
+        # SQLite（个人版）：模型即结构，直接 metadata.create_all，
+        # 手写的 MySQL DDL（ENGINE/COMMENT/反引号等）对 SQLite 不可用。
+        if settings.is_sqlite:
+            import common.models  # noqa: F401  # 触发全部模型注册到 metadata
+            from common.db.base_class import Base
+            logger.info("SQLite 模式：按模型定义 create_all")
+            async with async_engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            logger.info(f"数据表创建完成（SQLite，共 {len(Base.metadata.tables)} 张）")
+            return
+
         # 先重命名旧表（如果存在）
         await self.rename_legacy_tables()
         
@@ -3181,6 +3195,9 @@ class DatabaseInitializer:
             logger.warning(f"✗ 初始化随机地址默认数据失败（不影响系统运行）: {e}")
 
     async def init_redis_platform_day(self):
+        if settings.is_sqlite:
+            logger.info("SQLite 模式：跳过 Redis 平台日初始化（待 Redis 去化方案接管）")
+            return
         """初始化Redis中的平台日"""
         logger.info("初始化Redis平台日...")
         

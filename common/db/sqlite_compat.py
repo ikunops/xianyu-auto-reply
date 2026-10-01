@@ -12,3 +12,15 @@ from sqlalchemy.ext.compiler import compiles
 @compiles(LONGTEXT, 'sqlite')
 def _render_longtext_as_text(type_, compiler, **kw):  # noqa: ARG001
     return 'TEXT'
+
+
+# BIGINT 主键在 SQLite 里不会自增（只有 INTEGER PRIMARY KEY 是 rowid 别名）。
+# 统一把 BigInteger 渲染为 INTEGER：SQLite 整数即 64 位，语义无损；
+# 带自增主键的表（如 xy_publish_addresses）恢复正常。
+from sqlalchemy import BigInteger
+from sqlalchemy.ext.compiler import compiles as _compiles
+
+
+@_compiles(BigInteger, 'sqlite')
+def _render_bigint_as_integer(type_, compiler, **kw):  # noqa: ARG001
+    return 'INTEGER'
