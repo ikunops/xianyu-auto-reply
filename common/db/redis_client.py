@@ -20,51 +20,75 @@ from common.core.config import get_settings
 
 settings = get_settings()
 
-# 全局Redis连接池
-_redis_pool: Optional[redis.ConnectionPool] = None
-_redis_client: Optional[redis.Redis] = None
+if settings.is_sqlite:
+    # 个人版（SQLite）：无需 Redis——KV 与分布式锁由同库 SQLite 表实现，
+    # 对外 API（get_redis_client/DistributedLock/try_acquire_delivery_lock/...）保持一致。
+    from common.db.sqlite_kv import (  # noqa: F401
+        SqliteKVClient as _SqliteKVClient,
+        SqliteDistributedLock,
+        DEFAULT_EXPIRE,
+        LOCK_PREFIX,
+    )
+
+    async def get_redis_client():
+        """获取 KV 客户端（SQLite 实现，单例）"""
+        return _SqliteKVClient()
+
+    async def close_redis_client():
+        pass
+
+    class DistributedLock(SqliteDistributedLock):
+        pass
+
+else:
+    settings = get_settings()
+
+    # 全局Redis连接池
+    _redis_pool: Optional[redis.ConnectionPool] = None
+    _redis_client: Optional[redis.Redis] = None
 
 
-async def get_redis_client() -> redis.Redis:
-    """获取Redis客户端（单例模式）"""
-    global _redis_pool, _redis_client
-    
-    if _redis_client is None:
-        _redis_pool = redis.ConnectionPool.from_url(
-            settings.redis_url,
-            max_connections=50,
-            decode_responses=True,
-            socket_timeout=5,          # 读写超时 5 秒
-            socket_connect_timeout=3,  # 连接超时 3 秒
-            retry_on_timeout=True,     # 超时后自动重试一次
-            protocol=2,                # 强制使用 RESP2，兼容 Redis 5.x 及以下版本
-        )
-        _redis_client = redis.Redis(connection_pool=_redis_pool)
-        
-        # 测试连接
-        try:
-            await _redis_client.ping()
-            logger.info(f"Redis连接成功: {settings.redis_host}:{settings.redis_port}/{settings.redis_db}")
-        except Exception as e:
-            logger.error(f"Redis连接失败: {e}")
-            raise
-    
-    return _redis_client
+    async def get_redis_client() -> redis.Redis:
+        """获取Redis客户端（单例模式）"""
+        global _redis_pool, _redis_client
+
+        if _redis_client is None:
+            _redis_pool = redis.ConnectionPool.from_url(
+                settings.redis_url,
+                max_connections=50,
+                decode_responses=True,
+                socket_timeout=5,          # 读写超时 5 秒
+                socket_connect_timeout=3,  # 连接超时 3 秒
+                retry_on_timeout=True,     # 超时后自动重试一次
+                protocol=2,                # 强制使用 RESP2，兼容 Redis 5.x 及以下版本
+            )
+            _redis_client = redis.Redis(connection_pool=_redis_pool)
+
+            # 测试连接
+            try:
+                await _redis_client.ping()
+                logger.info(f"Redis连接成功: {settings.redis_host}:{settings.redis_port}/{settings.redis_db}")
+            except Exception as e:
+                logger.error(f"Redis连接失败: {e}")
+                raise
+
+        return _redis_client
 
 
-async def close_redis_client():
-    """关闭Redis连接"""
-    global _redis_pool, _redis_client
-    
-    if _redis_client:
-        await _redis_client.close()
-        _redis_client = None
-    
-    if _redis_pool:
-        await _redis_pool.disconnect()
-        _redis_pool = None
-    
-    logger.info("Redis连接已关闭")
+    async def close_redis_client():
+        """关闭Redis连接"""
+        global _redis_pool, _redis_client
+
+        if _redis_client:
+            await _redis_client.close()
+            _redis_client = None
+
+        if _redis_pool:
+            await _redis_pool.disconnect()
+            _redis_pool = None
+
+        logger.info("Redis连接已关闭")
+
 
 
 class DistributedLock:
@@ -341,3 +365,8 @@ async def release_delivery_lock(lock_result) -> bool:
             logger.warning(f"Redis分布式锁释放异常: {e}")
             return False
     return True
+
+
+# --- 个人版（SQLite）：文件末尾统一按后端重绑定，确保上面的 Redis 时代类定义被覆盖 ---
+if settings.is_sqlite:
+    DistributedLock = SqliteDistributedLock  # noqa: F811

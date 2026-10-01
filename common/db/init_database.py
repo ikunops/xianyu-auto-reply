@@ -3195,9 +3195,6 @@ class DatabaseInitializer:
             logger.warning(f"✗ 初始化随机地址默认数据失败（不影响系统运行）: {e}")
 
     async def init_redis_platform_day(self):
-        if settings.is_sqlite:
-            logger.info("SQLite 模式：跳过 Redis 平台日初始化（待 Redis 去化方案接管）")
-            return
         """初始化Redis中的平台日"""
         logger.info("初始化Redis平台日...")
         
