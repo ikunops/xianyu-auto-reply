@@ -98,9 +98,19 @@ class BaseConfig(BaseSettings):
     # Docker / 无头 Linux 环境必须保持关闭（无桌面无法驱动物理鼠标），故默认 False。
     captcha_real_mouse_enabled: bool = Field(default=False, alias="CAPTCHA_REAL_MOUSE")
 
+    # 数据库后端：mysql（默认）| sqlite（个人版：单文件、零依赖，无需 MySQL/Redis）
+    db_backend: str = Field(default="mysql", alias="DB_BACKEND")
+    sqlite_path: str = Field(default="/app/data/xianyu.db", alias="SQLITE_PATH")
+
+    @property
+    def is_sqlite(self) -> bool:
+        return str(self.db_backend).lower() == "sqlite"
+
     @property
     def database_url(self) -> str:
         """同步数据库连接URL"""
+        if self.is_sqlite:
+            return f"sqlite:///{self.sqlite_path}"
         password = quote_plus(self.mysql_password)
         host = f"[{self.mysql_host}]" if ":" in self.mysql_host else self.mysql_host
         return f"{self.sync_driver}://{self.mysql_user}:{password}@{host}:{self.mysql_port}/{self.mysql_database}"
@@ -108,6 +118,8 @@ class BaseConfig(BaseSettings):
     @property
     def async_database_url(self) -> str:
         """异步数据库连接URL"""
+        if self.is_sqlite:
+            return f"sqlite+aiosqlite:///{self.sqlite_path}"
         password = quote_plus(self.mysql_password)
         host = f"[{self.mysql_host}]" if ":" in self.mysql_host else self.mysql_host
         return f"{self.async_driver}://{self.mysql_user}:{password}@{host}:{self.mysql_port}/{self.mysql_database}"

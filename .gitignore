@@ -276,3 +276,6 @@ nuitka-crash-report.xml
 *_backup.py
 docker-compose.yml.bak*
 *.log
+
+# 个人版：SQLite 数据文件
+/data/

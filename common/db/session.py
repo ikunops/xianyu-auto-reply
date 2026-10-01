@@ -1,9 +1,11 @@
-﻿"""
+"""
 数据库会话配置
 
 提供异步数据库连接和会话管理
 """
 from __future__ import annotations
+
+import os
 
 from collections.abc import AsyncGenerator
 
@@ -111,18 +113,50 @@ def _compile_sql_with_params(statement, parameters):
 #   降低对远程库的常驻连接数（上千账号大多时间空闲时尤其有用）；
 # - connect_args.connect_timeout：限制 TCP 建连耗时，远程库不可达时快速失败而不是无限阻塞，
 #   从而让连接尽快归还连接池，缓解 "QueuePool limit ... reached" 连接池打满问题。
-async_engine = create_async_engine(
-    settings.async_database_url,
-    echo=False,  # 关闭SQL输出
-    echo_pool=False,  # 不输出连接池日志
-    pool_pre_ping=settings.db_pool_pre_ping,
-    pool_size=settings.db_pool_size,
-    max_overflow=settings.db_max_overflow,
-    pool_timeout=settings.db_pool_timeout,
-    pool_recycle=settings.db_pool_recycle,
-    pool_use_lifo=settings.db_pool_use_lifo,
-    connect_args={"connect_timeout": settings.db_connect_timeout},
-)
+if settings.is_sqlite:
+    # SQLite（个人版）：单文件、零依赖。
+    # 先装载类型兼容层（LONGTEXT → TEXT），必须在建表前注册。
+    from common.db import sqlite_compat  # noqa: F401
+    # - NullPool：避免连接跨事件循环复用；
+    # - WAL + busy_timeout：多进程（后端/调度器/websocket）读写不互相锁死；
+    # - foreign_keys=ON：保持与 MySQL 一致的外键语义。
+    from sqlalchemy import event as _sa_event
+    from sqlalchemy.pool import NullPool as _NullPool
+
+    _sqlite_dir = os.path.dirname(settings.sqlite_path)
+    if _sqlite_dir:
+        os.makedirs(_sqlite_dir, exist_ok=True)
+
+    async_engine = create_async_engine(
+        settings.async_database_url,
+        echo=False,
+        echo_pool=False,
+        poolclass=_NullPool,
+    )
+
+    @_sa_event.listens_for(async_engine.sync_engine, "connect")
+    def _sqlite_pragmas(dbapi_conn, _rec):
+        cur = dbapi_conn.cursor()
+        for pragma in ("journal_mode=WAL", "busy_timeout=8000",
+                       "synchronous=NORMAL", "foreign_keys=ON"):
+            try:
+                cur.execute("PRAGMA %s" % pragma)
+            except Exception:
+                pass
+        cur.close()
+else:
+    async_engine = create_async_engine(
+        settings.async_database_url,
+        echo=False,  # 关闭SQL输出
+        echo_pool=False,  # 不输出连接池日志
+        pool_pre_ping=settings.db_pool_pre_ping,
+        pool_size=settings.db_pool_size,
+        max_overflow=settings.db_max_overflow,
+        pool_timeout=settings.db_pool_timeout,
+        pool_recycle=settings.db_pool_recycle,
+        pool_use_lifo=settings.db_pool_use_lifo,
+        connect_args={"connect_timeout": settings.db_connect_timeout},
+    )
 
 
 # 监听SQL执行事件，输出完整的SQL（带参数）

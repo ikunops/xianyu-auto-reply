@@ -1,0 +1,14 @@
+# -*- coding: utf-8 -*-
+"""SQLite 兼容层：把模型里用到的 MySQL 专属类型映射成 SQLite 可渲染的类型。
+
+背景：模型沿用了 MySQL 的 LONGTEXT（历史原因），SQLAlchemy 的 SQLite 方言
+无法渲染该类型；这里注册一个编译规则，仅在 sqlite 方言下把 LONGTEXT 渲染为 TEXT。
+MySQL 模式不受影响（规则只对 sqlite 方言生效）。
+"""
+from sqlalchemy.dialects.mysql import LONGTEXT
+from sqlalchemy.ext.compiler import compiles
+
+
+@compiles(LONGTEXT, 'sqlite')
+def _render_longtext_as_text(type_, compiler, **kw):  # noqa: ARG001
+    return 'TEXT'
