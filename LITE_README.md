@@ -37,10 +37,10 @@
 
 ## 2026-10-02 更新：已切换 SQLite，无需 MySQL/Redis
 
-- 数据库：（已从线上 MySQL 迁移 18000+ 行，关键表行数一致）
-- Redis：已去除。分布式锁与平台日由同库 SQLite 表实现（/），
+- 数据库：`./data/xianyu.db`（已从线上 MySQL 迁移 18000+ 行，关键表行数一致）
+- Redis：已去除。分布式锁与平台日由同库 SQLite 表实现（`app_locks`/`app_kv`），
   对外 API 不变，防重复发货锁已专项验证
-- 启动：
+- 启动：`docker compose up -d backend-web websocket scheduler`
   （docker-compose.override.yml 已配置 DB_BACKEND=sqlite 与数据卷；MySQL/Redis 服务可完全不启动）
 - 镜像：backend-web 镜像构建时需要 aiosqlite（已写入 pyproject.toml）
 - 验证状态：健康检查 200 且 database=connected；建表 46+3 张；锁争用/发货锁测试全过
