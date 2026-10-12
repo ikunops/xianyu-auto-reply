@@ -1,0 +1,176 @@
+# lite 临时运行配置（不修改 lite 仓库里的 compose）
+# 复用已构建镜像 + 挂载 lite 源码/数据，避免在磁盘 94% 时重建镜像（重建需重装 playwright/chromium）
+# 用法：
+#   启动：docker compose -f docker-compose.lite-run.yml -p xianyu-lite up -d
+#   停止：docker compose -f docker-compose.lite-run.yml -p xianyu-lite down
+services:
+  backend-web:
+    image: xianyu-auto-reply-backend-web:latest
+    container_name: lite-backend-web
+    restart: unless-stopped
+    working_dir: /app
+    command: ["python", "backend-web/main.py"]
+    environment:
+      - ENVIRONMENT=production
+      - DB_BACKEND=sqlite
+      - SQLITE_PATH=/app/data/xianyu.db
+      - PYTHONPATH=/opt/deps:/app:/app/backend-web:/app/common
+      - BACKEND_WEB_PORT=8089
+      - HOST=0.0.0.0
+      - JWT_ALGORITHM=HS256
+      - CORS_ORIGINS=*
+      - WEBSOCKET_SERVICE_URL=http://lite-websocket:8090
+      - SCHEDULER_SERVICE_URL=http://lite-scheduler:8091
+      - STATIC_DIR=/app/static
+      - BACKUP_DIR=/app/backups
+      - BROWSER_HEADLESS=true
+      - LOG_LEVEL=INFO
+      - SQL_ECHO=false
+      - TZ=Asia/Shanghai
+    volumes:
+      - ./backend-web:/app/backend-web
+      - ./common:/app/common
+      - ./static:/app/static
+      - ./data:/app/data
+      - ./backups:/app/backups
+      - ./vendor:/opt/deps:ro
+      - lite_backend_logs:/app/backend-web/logs
+      - lite_browser_data:/app/browser_data
+    networks:
+      - lite-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8089/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 90s
+
+  websocket:
+    image: xianyu-auto-reply-websocket:latest
+    container_name: lite-websocket
+    restart: unless-stopped
+    init: true
+    working_dir: /app
+    command:
+      - python
+      - -c
+      - |
+        import os, threading, time
+        def _reap_loop(interval=30):
+            while True:
+                try:
+                    while True:
+                        pid, _ = os.waitpid(-1, os.WNOHANG)
+                        if pid <= 0:
+                            break
+                except Exception:
+                    pass
+                time.sleep(interval)
+        threading.Thread(target=_reap_loop, daemon=True, name="child-reaper").start()
+        import runpy
+        runpy.run_path("/app/websocket/main.py", run_name="__main__")
+    environment:
+      - ENVIRONMENT=production
+      - DB_BACKEND=sqlite
+      - SQLITE_PATH=/app/data/xianyu.db
+      - PYTHONPATH=/opt/deps:/app:/app/websocket:/app/common
+      - WEBSOCKET_PORT=8090
+      - HOST=0.0.0.0
+      - MAX_CAPTCHA_CONCURRENT=3
+      - BROWSER_HEADLESS=true
+      - AUTO_START_WEBSOCKET=true
+      - CAPTCHA_DRISSIONPAGE_FALLBACK_ENABLED=true
+      - BACKEND_WEB_SERVICE_URL=http://lite-backend-web:8089
+      - STATIC_DIR=/app/static
+      - LOG_LEVEL=INFO
+      - SQL_ECHO=false
+      - TZ=Asia/Shanghai
+    volumes:
+      - ./websocket:/app/websocket
+      - ./common:/app/common
+      - ./static:/app/static
+      - ./data:/app/data
+      - ./vendor:/opt/deps:ro
+      - lite_websocket_logs:/app/websocket/logs
+      - lite_browser_data:/app/browser_data
+    networks:
+      - lite-network
+    depends_on:
+      backend-web:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8090/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 90s
+
+  scheduler:
+    image: xianyu-auto-reply-scheduler:latest
+    container_name: lite-scheduler
+    restart: unless-stopped
+    working_dir: /app
+    command: ["python", "scheduler/main.py"]
+    environment:
+      - ENVIRONMENT=production
+      - DB_BACKEND=sqlite
+      - SQLITE_PATH=/app/data/xianyu.db
+      - PYTHONPATH=/opt/deps:/app:/app/scheduler:/app/common
+      - SCHEDULER_PORT=8091
+      - HOST=0.0.0.0
+      - WEBSOCKET_SERVICE_URL=http://lite-websocket:8090
+      - BACKEND_WEB_SERVICE_URL=http://lite-backend-web:8089
+      - STATIC_DIR=/app/static
+      - BACKUP_DIR=/app/backups
+      - LOG_LEVEL=INFO
+      - SQL_ECHO=false
+      - TZ=Asia/Shanghai
+    volumes:
+      - ./scheduler:/app/scheduler
+      - ./common:/app/common
+      - ./static:/app/static
+      - ./data:/app/data
+      - ./backups:/app/backups
+      - ./vendor:/opt/deps:ro
+      - lite_scheduler_logs:/app/scheduler/logs
+    networks:
+      - lite-network
+    depends_on:
+      backend-web:
+        condition: service_healthy
+      websocket:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8091/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 90s
+
+  frontend:
+    image: xianyu-auto-reply-frontend:latest
+    container_name: lite-frontend
+    restart: unless-stopped
+    environment:
+      - TZ=Asia/Shanghai
+    volumes:
+      - ./frontend/dist:/usr/share/nginx/html
+      - ./docker/nginx-lite.conf:/etc/nginx/conf.d/default.conf:ro
+    ports:
+      - "8778:80"
+    networks:
+      - lite-network
+    depends_on:
+      backend-web:
+        condition: service_healthy
+
+networks:
+  lite-network:
+    name: xianyu-lite_lite-network
+    driver: bridge
+
+volumes:
+  lite_backend_logs:
+  lite_websocket_logs:
+  lite_scheduler_logs:
+  lite_browser_data:
