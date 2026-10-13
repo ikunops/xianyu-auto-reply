@@ -79,7 +79,7 @@ services:
       # 4 核机：多个 Chromium 并发会互相拖到全部超时，串行反而更快
       - MAX_CAPTCHA_CONCURRENT=1
       # 滑块浏览器超时（秒）：负载高时 Chromium 启动就要十几秒
-      - SLIDER_BROWSER_TIMEOUT=45
+      - SLIDER_BROWSER_TIMEOUT=60
       - BROWSER_HEADLESS=true
       - AUTO_START_WEBSOCKET=true
       - CAPTCHA_DRISSIONPAGE_FALLBACK_ENABLED=true

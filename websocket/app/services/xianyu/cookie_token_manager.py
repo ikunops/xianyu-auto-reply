@@ -62,7 +62,8 @@ def _captcha_backoff_on_failure(cookie_id: str) -> None:
 # 开关与时长来自 system_settings：captcha.cooldown_enabled / captcha.cooldown_minutes / captcha.fail_threshold
 # 滑块浏览器超时：4 核机 + 高负载时 Chromium 启动就要十几秒，
 # 20 秒会把"还没滑完"的验证直接掐死（实测 56/56 次失败全是超时）。
-# 优先读环境变量，未配置时按 CPU 核数自适应：<=4 核给 45 秒，否则 30 秒。
+# 45 秒仍不够：日志显示主滑块已通过、卡在"二次确认"阶段超时。
+# 优先读环境变量，未配置时按 CPU 核数自适应：<=4 核给 60 秒，否则 40 秒。
 _SLIDER_TIMEOUT_OVERRIDE: float = 0.0
 
 
@@ -85,7 +86,7 @@ def _slider_browser_timeout() -> int:
         cores = _os.cpu_count() or 4
     except Exception:
         cores = 4
-    _SLIDER_TIMEOUT_OVERRIDE = 45.0 if cores <= 4 else 30.0
+    _SLIDER_TIMEOUT_OVERRIDE = 60.0 if cores <= 4 else 40.0
     return int(_SLIDER_TIMEOUT_OVERRIDE)
 
 
