@@ -332,7 +332,6 @@ function App() {
             <Route path="blacklist" element={<Blacklist />} />
             <Route path="settings" element={<Settings />} />
             {/* 共享多人扫码登录管理端 */}
-            <Route path="shared-scan" element={<Navigate to="/accounts/shared-scan" replace />} />
 
             {/* Admin routes */}
             <Route path="admin/users" element={<Users />} />

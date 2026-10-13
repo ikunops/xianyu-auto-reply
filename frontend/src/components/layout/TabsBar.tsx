@@ -66,16 +66,6 @@ const routeTitles: Record<string, string> = {
   '/about': '关于',
   '/personal-settings': '个人设置',
   '/cards': '卡券管理',
-  '/distribution/supply': '货源广场',
-  '/distribution/card-pickup': '分销卡券',
-  '/distribution/sources': '货源管理',
-  '/distribution/docked': '对接的商品',
-  '/distribution/dealers': '分销商管理',
-  '/distribution/sub-dealers': '下级分销商',
-  '/admin/fund-flows': '资金流水',
-  '/distribution/agent-orders': '代理订单',
-  '/accounts/shared-scan': '共享扫码登录',
-  '/shared-scan': '共享扫码登录',
   '/product-publish/materials': '素材库',
   '/product-publish/single': '单品发布',
   '/product-publish/batch': '批量发布',
@@ -91,7 +81,7 @@ const routeTitles: Record<string, string> = {
   '/blacklist': '黑名单管理',
 }
 
-const hiddenAliasPaths = new Set(['/shared-scan'])
+const hiddenAliasPaths = new Set<string>([])
 
 export const useTabsStore = create<TabsStore>()(
   persist(

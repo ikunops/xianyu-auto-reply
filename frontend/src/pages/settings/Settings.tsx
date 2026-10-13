@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { Navigate } from 'react-router-dom'
-import { Settings as SettingsIcon, Save, Mail, RefreshCw, Eye, EyeOff, Copy, CreditCard, Megaphone, Percent, Globe, CalendarClock } from 'lucide-react'
+import { Settings as SettingsIcon, Save, Mail, RefreshCw, Eye, EyeOff, Copy, CreditCard, Megaphone, Globe, CalendarClock } from 'lucide-react'
 import {
   buildHiddenMenuSettingsPayload,
   getHiddenMenuKeysFromSettings,
@@ -11,7 +11,6 @@ import {
   updateDisclaimerSettings,
   updateLoginBrandingSettings,
   updateProxySettings,
-  updateDistributionSettings,
   updateThemeAppearanceSettings,
   updateThemeFontSettings,
   testEmailSend,
@@ -55,8 +54,6 @@ export function Settings() {
   const [themeFontSaving, setThemeFontSaving] = useState(false)
   // 代理设置独立保存状态：与页面右上角"保存设置"按钮的 saving 分离，互不影响
   const [proxySaving, setProxySaving] = useState(false)
-  // 分销设置独立保存状态：与页面右上角"保存设置"按钮的 saving 分离，互不影响
-  const [distributionSaving, setDistributionSaving] = useState(false)
   // 用户到期/续期设置独立保存状态
   const [userExpirySaving, setUserExpirySaving] = useState(false)
   const [settings, setSettings] = useState<SystemSettings | null>(null)
@@ -266,28 +263,6 @@ export function Settings() {
       addToast({ type: 'error', message: getApiErrorMessage(error, '代理设置保存失败') })
     } finally {
       setProxySaving(false)
-    }
-  }
-
-  // 分销设置独立保存：只 PUT distribution.* 相关键
-  // 不使用页面右上角"保存设置"按钮，避免影响其他未改动的设置
-  const handleDistributionSave = async () => {
-    if (!settings) {
-      return
-    }
-
-    try {
-      setDistributionSaving(true)
-      const result = await updateDistributionSettings(settings)
-      if (result.success) {
-        addToast({ type: 'success', message: result.message || '分销设置保存成功' })
-      } else {
-        addToast({ type: 'error', message: result.message || '分销设置保存失败' })
-      }
-    } catch (error) {
-      addToast({ type: 'error', message: getApiErrorMessage(error, '分销设置保存失败') })
-    } finally {
-      setDistributionSaving(false)
     }
   }
 
@@ -891,66 +866,6 @@ export function Settings() {
                   placeholder="请输入文字广告每月价格"
                   className="input-ios"
                 />
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 第四行：分销设置（仅管理员可见） */}
-      {user?.is_admin && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <div className="vben-card">
-            <div className="vben-card-header">
-              <h2 className="vben-card-title">
-                <Percent className="w-4 h-4" />
-                分销设置
-              </h2>
-            </div>
-            <div className="vben-card-body space-y-4">
-              <div className="input-group">
-                <label className="input-label">手续费类型</label>
-                <select
-                  value={settings?.['distribution.fee_type'] || 'fixed'}
-                  onChange={(e) => setSettings(s => s ? { ...s, 'distribution.fee_type': e.target.value } : null)}
-                  className="input-ios"
-                >
-                  <option value="fixed">固定金额（元）</option>
-                  <option value="percent">按订单金额百分比（%）</option>
-                </select>
-              </div>
-              <div className="input-group">
-                <label className="input-label">
-                  {settings?.['distribution.fee_type'] === 'percent' ? '手续费百分比（%）' : '手续费金额（元）'}
-                </label>
-                <input
-                  type="text"
-                  value={settings?.['distribution.fee_rate'] || ''}
-                  onChange={(e) => {
-                    const val = e.target.value
-                    if (val === '' || /^\d*\.?\d{0,2}$/.test(val)) {
-                      setSettings(s => s ? { ...s, 'distribution.fee_rate': val } : null)
-                    }
-                  }}
-                  placeholder={settings?.['distribution.fee_type'] === 'percent' ? '请输入百分比，例如：5 表示 5%' : '请输入手续费金额，例如：2.00'}
-                  className="input-ios"
-                />
-                <p className="text-xs text-slate-400 mt-1">
-                  {settings?.['distribution.fee_type'] === 'percent'
-                    ? '按订单金额的百分比收取手续费，例如输入 5 表示每笔收取订单金额的 5%'
-                    : '分销交易时收取的固定手续费金额，例如输入 2.00 表示每笔收取 2 元'}
-                </p>
-              </div>
-              {/* 独立保存按钮：只提交分销相关设置，不影响页面其他未改动字段 */}
-              <div className="flex justify-end pt-2">
-                <button
-                  onClick={handleDistributionSave}
-                  disabled={distributionSaving}
-                  className="btn-ios-primary"
-                >
-                  {distributionSaving ? <ButtonLoading /> : <Save className="w-4 h-4" />}
-                  保存分销设置
-                </button>
               </div>
             </div>
           </div>

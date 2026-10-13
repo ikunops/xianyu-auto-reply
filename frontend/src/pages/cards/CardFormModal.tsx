@@ -4,13 +4,12 @@
  * 功能：编辑卡券或复制卡券（预填数据，新建模式）
  * 参照商品管理中的发货配置编辑弹窗
  */
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import type { FormEvent, ChangeEvent } from 'react'
 import { X, Loader2, ImagePlus } from 'lucide-react'
 import { updateCard, createCard, uploadCardImage, type CardData } from '@/api/cards'
 import { useUIStore } from '@/store/uiStore'
 import { Select } from '@/components/common/Select'
-import { getSystemSettings } from '@/api/settings'
 
 // 卡券类型选项
 const cardTypeOptions = [
@@ -53,11 +52,6 @@ interface CardFormData {
   dataContent: string
   imageUrls: string[]
   delaySeconds: number
-  price: string
-  isDockable: boolean
-  feePayer: string
-  minPrice: string
-  dockVisibility: string
   description: string
   isMultiSpec: boolean
   specName: string
@@ -96,11 +90,6 @@ export function cardToFormData(card: CardData): CardFormData {
     dataContent: card.data_content || '',
     imageUrls: imageUrlsList,
     delaySeconds: card.delay_seconds || 0,
-    price: card.price || '',
-    isDockable: card.is_dockable || false,
-    feePayer: card.fee_payer || '',
-    minPrice: card.min_price || '',
-    dockVisibility: card.dock_visibility || 'public',
     description: card.description || '',
     isMultiSpec: card.is_multi_spec || false,
     specName: card.spec_name || '',
@@ -129,11 +118,6 @@ export const emptyCardFormData: CardFormData = {
   dataContent: '',
   imageUrls: [],
   delaySeconds: 0,
-  price: '',
-  isDockable: false,
-  feePayer: '',
-  minPrice: '',
-  dockVisibility: 'public',
   description: '',
   isMultiSpec: false,
   specName: '',
@@ -144,19 +128,6 @@ export function CardFormModal({ cardId, initialData, onClose, onSaved }: CardFor
   const { addToast } = useUIStore()
   const [formData, setFormData] = useState<CardFormData>(initialData)
   const [saving, setSaving] = useState(false)
-  const [feeRate, setFeeRate] = useState('')
-  const [feeType, setFeeType] = useState('fixed')
-
-  // 获取系统设置中的分销手续费
-  useEffect(() => {
-    getSystemSettings().then(res => {
-      if (res.success && res.data) {
-        setFeeRate(res.data['distribution.fee_rate'] as string || '0')
-        setFeeType(res.data['distribution.fee_type'] as string || 'fixed')
-      }
-    })
-  }, [])
-
   const isEditMode = cardId !== null
 
   // 更新表单字段
@@ -206,44 +177,6 @@ export function CardFormModal({ cardId, initialData, onClose, onSaved }: CardFor
       addToast({ type: 'warning', message: '多规格卡券必须填写规格名称和规格值' })
       return false
     }
-    // 对接价格校验
-    if (formData.isDockable) {
-      if (!formData.price.trim()) {
-        addToast({ type: 'warning', message: '勾选可对接时，对接价格必填' })
-        return false
-      }
-      if (!formData.feePayer) {
-        addToast({ type: 'warning', message: '勾选可对接时，手续费支付方式必选' })
-        return false
-      }
-      if (!formData.dockVisibility) {
-        addToast({ type: 'warning', message: '勾选可对接时，对接类型必选' })
-        return false
-      }
-    }
-    if (formData.price.trim()) {
-      const priceVal = Number(formData.price.trim())
-      if (isNaN(priceVal) || priceVal <= 0) {
-        addToast({ type: 'warning', message: '对接价格必须是大于0的数字' })
-        return false
-      }
-      if (!/^\d+(\.\d{1,2})?$/.test(formData.price.trim())) {
-        addToast({ type: 'warning', message: '对接价格最多保留两位小数' })
-        return false
-      }
-    }
-    // 最低售价校验（可为空，有值时必须大于0、最多2位小数）
-    if (formData.minPrice.trim()) {
-      const minPriceVal = Number(formData.minPrice.trim())
-      if (isNaN(minPriceVal) || minPriceVal <= 0) {
-        addToast({ type: 'warning', message: '最低售价必须是大于0的数字' })
-        return false
-      }
-      if (!/^\d+(\.\d{1,2})?$/.test(formData.minPrice.trim())) {
-        addToast({ type: 'warning', message: '最低售价最多保留两位小数' })
-        return false
-      }
-    }
     // 非图片类型卡券填写备注时，{DELIVERY_CONTENT} 为必填变量，其他变量可选
     if (formData.type !== 'image' && formData.description.trim()) {
       if (!formData.description.includes('{DELIVERY_CONTENT}')) {
@@ -279,11 +212,6 @@ export function CardFormModal({ cardId, initialData, onClose, onSaved }: CardFor
         description: formData.description.trim() || undefined,
         enabled: true,
         delay_seconds: formData.delaySeconds,
-        price: formData.price.trim() || null,
-        is_dockable: formData.isDockable,
-        fee_payer: formData.isDockable ? formData.feePayer : null,
-        min_price: formData.isDockable ? (formData.minPrice.trim() || null) : null,
-        dock_visibility: formData.isDockable ? formData.dockVisibility : null,
         is_multi_spec: formData.isMultiSpec,
         spec_name: formData.isMultiSpec ? formData.specName.trim() : undefined,
         spec_value: formData.isMultiSpec ? formData.specValue.trim() : undefined,
@@ -556,114 +484,6 @@ export function CardFormModal({ cardId, initialData, onClose, onSaved }: CardFor
                 <p className="text-xs text-gray-500">支持JPG、PNG、GIF格式，最大5MB，最多上传3张图片（可选）</p>
               </div>
             </div>
-
-            {/* 对接信息 */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="input-label">
-                  对接价格 {formData.isDockable && <span className="text-red-500">*</span>}
-                </label>
-                <input
-                  type="text"
-                  value={formData.price}
-                  onChange={(e) => {
-                    const val = e.target.value
-                    // 只允许输入数字和小数点，最多2位小数
-                    if (val === '' || /^\d*\.?\d{0,2}$/.test(val)) {
-                      updateField('price', val)
-                    }
-                  }}
-                  className="input-ios"
-                  placeholder="例如：9.90"
-                />
-              </div>
-              <div className="flex items-end">
-                <label className="flex items-center gap-2 h-[42px] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={formData.isDockable}
-                    onChange={(e) => {
-                      updateField('isDockable', e.target.checked)
-                      if (!e.target.checked) {
-                        updateField('feePayer', '')
-                        updateField('minPrice', '')
-                        updateField('dockVisibility', 'public')
-                      }
-                    }}
-                    className="w-4 h-4 rounded border-gray-300"
-                  />
-                  <span className="text-sm font-medium text-gray-900 dark:text-white">是否可对接</span>
-                </label>
-              </div>
-            </div>
-
-            {/* 对接类型 - 勾选可对接时显示 */}
-            {formData.isDockable && (
-              <div>
-                <label className="input-label">对接类型 <span className="text-red-500">*</span></label>
-                <Select
-                  value={formData.dockVisibility}
-                  onChange={(v) => updateField('dockVisibility', v)}
-                  options={[
-                    { value: 'public', label: '所有人可见' },
-                    { value: 'dealer_only', label: '仅分销商可见' },
-                  ]}
-                />
-                <p className="text-xs text-gray-500 mt-1">
-                  {formData.dockVisibility === 'public' ? '所有用户都可以在货源广场看到并对接此卡券' : '仅已对接过您卡券的分销商可以看到此卡券'}
-                </p>
-              </div>
-            )}
-
-            {/* 手续费支付方式 - 勾选可对接时显示 */}
-            {formData.isDockable && (
-              <div>
-                <label className="input-label">手续费支付方式 <span className="text-red-500">*</span></label>
-                <Select
-                  value={formData.feePayer}
-                  onChange={(v) => updateField('feePayer', v)}
-                  options={[
-                    { value: 'distributor', label: '分销主支付' },
-                    { value: 'dealer', label: '分销商支付' },
-                  ]}
-                />
-                {formData.feePayer === 'distributor' && (
-                  <p className="text-sm text-amber-600 dark:text-amber-400 mt-1">
-                    {feeType === 'percent'
-                      ? `每笔订单您需要支付订单金额的 ${feeRate}% 作为手续费`
-                      : `每笔订单您需要支付 ${feeRate} 元手续费`}
-                  </p>
-                )}
-                {formData.feePayer === 'dealer' && (
-                  <p className="text-sm text-amber-600 dark:text-amber-400 mt-1">
-                    {feeType === 'percent'
-                      ? `每笔订单您的代理需要支付订单金额的 ${feeRate}% 作为手续费`
-                      : `每笔订单您的代理需要支付 ${feeRate} 元手续费`}
-                  </p>
-                )}
-              </div>
-            )}
-
-            {/* 最低售价 - 勾选可对接时显示 */}
-            {formData.isDockable && (
-              <div>
-                <label className="input-label">最低售价</label>
-                <input
-                  type="text"
-                  value={formData.minPrice}
-                  onChange={(e) => {
-                    const val = e.target.value
-                    // 允许清空，或输入大于0的数字（最多2位小数）
-                    if (val === '' || /^\d*\.?\d{0,2}$/.test(val)) {
-                      updateField('minPrice', val)
-                    }
-                  }}
-                  className="input-ios"
-                  placeholder="可选，例如：5.00"
-                />
-                <p className="text-xs text-gray-500 mt-1">设置最低售价后，分销商的售价不能低于此价格（可为空）</p>
-              </div>
-            )}
 
             {/* 延时发货时间 */}
             <div>

@@ -371,7 +371,6 @@ export function Cards() {
                   <th className="whitespace-nowrap w-[60px]">类型</th>
                   <th className="whitespace-nowrap">内容预览</th>
                   <th className="whitespace-nowrap w-[80px]">发货设置</th>
-                  <th className="whitespace-nowrap w-[80px]">对接信息</th>
                   <th className="whitespace-nowrap w-[60px]">状态</th>
                   <th className="whitespace-nowrap w-[160px]">时间</th>
                   <th className="whitespace-nowrap w-[200px] sticky right-0 bg-slate-50 dark:bg-slate-800">操作</th>
@@ -380,7 +379,7 @@ export function Cards() {
               <tbody>
                 {pagedCards.length === 0 ? (
                   <tr>
-                    <td colSpan={10}>
+                    <td colSpan={9}>
                       <div className="empty-state py-8">
                         <Ticket className="empty-state-icon" />
                         <p className="text-gray-500">{searchText || typeFilter ? '没有匹配的卡券' : '暂无卡券数据'}</p>
@@ -487,36 +486,6 @@ export function Cards() {
                             延时 {card.delay_seconds || 0} 秒
                           </span>
                         </div>
-                      </td>
-                      {/* 对接信息：可对接时展示价格；不可对接则灰色显示 */}
-                      <td className="align-top text-xs whitespace-nowrap">
-                        {card.is_dockable ? (
-                          <div className="flex flex-col gap-0.5">
-                            <span className="text-slate-700 dark:text-slate-300">
-                              对接价：
-                              {card.price ? (
-                                <span className="text-amber-600 dark:text-amber-400 font-medium">¥{card.price}</span>
-                              ) : (
-                                <span className="text-gray-400">-</span>
-                              )}
-                            </span>
-                            <span className="text-slate-500 dark:text-slate-400">
-                              最低价：
-                              {card.min_price ? (
-                                <span className="text-orange-600 dark:text-orange-400 font-medium">¥{card.min_price}</span>
-                              ) : (
-                                <span className="text-gray-400">-</span>
-                              )}
-                            </span>
-                            {card.fee_payer === 'distributor' ? (
-                              <span className="text-blue-600 dark:text-blue-400">手续费：分销主支付</span>
-                            ) : card.fee_payer === 'dealer' ? (
-                              <span className="text-green-600 dark:text-green-400">手续费：分销商支付</span>
-                            ) : null}
-                          </div>
-                        ) : (
-                          <span className="badge-gray text-xs">不对接</span>
-                        )}
                       </td>
                       {/* 状态 */}
                       <td className="align-top whitespace-nowrap">

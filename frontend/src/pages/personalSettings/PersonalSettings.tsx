@@ -7,8 +7,8 @@
  * 3. 后续可扩展更多个人设置项
  */
 import { useState, useEffect, useRef } from 'react'
-import { User, RefreshCw, Wallet, Plus, Key, Link2, Copy, RotateCcw, Save, Package, X, ScrollText, ArrowUpFromLine, Upload, QrCode, Eye, EyeOff, CalendarClock } from 'lucide-react'
-import { getUserSetting, updateUserSetting, createCardSecretKey, changePassword, getDockCode, resetDockCode, getSecretKey, resetSecretKey, uploadPaymentQrcode, getSystemSettings, getCurrentUserProfile } from '@/api/settings'
+import { User, RefreshCw, Wallet, Plus, Key, Link2, Copy, RotateCcw, Save, Package, X, ScrollText, ArrowUpFromLine, Upload, QrCode, CalendarClock } from 'lucide-react'
+import { getUserSetting, updateUserSetting, changePassword, getSecretKey, resetSecretKey, uploadPaymentQrcode, getSystemSettings, getCurrentUserProfile } from '@/api/settings'
 import { createWithdraw, getSettlementRecords, type SettlementRecord } from '@/api/payment'
 import { useUIStore } from '@/store/uiStore'
 import { useAuthStore } from '@/store/authStore'
@@ -35,13 +35,9 @@ const isExpiredTime = (value?: string | null): boolean => {
   const time = new Date(value).getTime()
   return Number.isFinite(time) && time < Date.now()
 }
-const CONTACT_WECHAT_KEY = 'contact_wechat'
-const CONTACT_QQ_KEY = 'contact_qq'
 const REDELIVERY_TRIGGER_KEYWORD_KEY = 'redelivery_trigger_keyword'
 const PAYMENT_QRCODE_KEY = 'payment_qrcode'
 const PAYMENT_TYPE_KEY = 'payment_type'
-// 对接卡密秘钥的 key（按用户存储，用于「分销卡券」页面对接上游卡券系统）
-const CARD_SECRET_KEY = 'distribution.card_secret_key'
 
 export function PersonalSettings() {
   const { addToast } = useUIStore()
@@ -70,28 +66,11 @@ export function PersonalSettings() {
   const [uploadingQrcode, setUploadingQrcode] = useState(false)
   const qrcodeFileRef = useRef<HTMLInputElement>(null)
 
-  // 对接码状态
-  const [dockCode, setDockCode] = useState('')
-  const [dockCodeLoading, setDockCodeLoading] = useState(false)
-  const [resettingDockCode, setResettingDockCode] = useState(false)
-  const [resetConfirmOpen, setResetConfirmOpen] = useState(false)
-
   // 分销秘钥状态
   const [secretKey, setSecretKey] = useState('')
   const [secretKeyLoading, setSecretKeyLoading] = useState(false)
   const [resettingSecretKey, setResettingSecretKey] = useState(false)
   const [secretKeyResetConfirmOpen, setSecretKeyResetConfirmOpen] = useState(false)
-
-  // 对接卡密秘钥状态（用于分销卡券对接上游系统）
-  const [cardSecretKey, setCardSecretKey] = useState('')
-  const [savingCardSecretKey, setSavingCardSecretKey] = useState(false)
-  const [creatingCardSecretKey, setCreatingCardSecretKey] = useState(false)
-  const [showCardSecretKey, setShowCardSecretKey] = useState(false)
-
-  // 联系方式状态
-  const [contactWechat, setContactWechat] = useState('')
-  const [contactQQ, setContactQQ] = useState('')
-  const [savingContact, setSavingContact] = useState(false)
 
   // 重发货触发关键字状态
   const [redeliveryKeyword, setRedeliveryKeyword] = useState('')
@@ -127,20 +106,6 @@ export function PersonalSettings() {
       if (redeliveryResult.success && redeliveryResult.value !== undefined) {
         setRedeliveryKeyword(redeliveryResult.value)
       }
-      // 加载联系方式
-      const wechatResult = await getUserSetting(CONTACT_WECHAT_KEY)
-      if (wechatResult.success && wechatResult.value !== undefined) {
-        setContactWechat(wechatResult.value)
-      }
-      const qqResult = await getUserSetting(CONTACT_QQ_KEY)
-      if (qqResult.success && qqResult.value !== undefined) {
-        setContactQQ(qqResult.value)
-      }
-      // 加载对接卡密秘钥
-      const cardKeyResult = await getUserSetting(CARD_SECRET_KEY)
-      if (cardKeyResult.success && cardKeyResult.value !== undefined) {
-        setCardSecretKey(cardKeyResult.value)
-      }
       // 加载当前用户到期日
       try {
         const profile = await getCurrentUserProfile()
@@ -164,51 +129,7 @@ export function PersonalSettings() {
     }
   }
 
-  // 加载对接码
-  const loadDockCode = async () => {
-    try {
-      setDockCodeLoading(true)
-      const result = await getDockCode()
-      if (result.success && result.dock_code) {
-        setDockCode(result.dock_code)
-      }
-    } catch {
-      // 静默失败
-    } finally {
-      setDockCodeLoading(false)
-    }
-  }
-
-  // 重置对接码
-  const handleResetDockCode = async () => {
-    try {
-      setResettingDockCode(true)
-      const result = await resetDockCode()
-      if (result.success) {
-        addToast({ type: 'success', message: '对接码已重置' })
-        await loadDockCode()
-      } else {
-        addToast({ type: 'error', message: result.message || '重置失败' })
-      }
-    } catch {
-      addToast({ type: 'error', message: '重置对接码失败' })
-    } finally {
-      setResettingDockCode(false)
-      setResetConfirmOpen(false)
-    }
-  }
-
-  // 复制对接码
-  const handleCopyDockCode = () => {
-    if (!dockCode) return
-    navigator.clipboard.writeText(dockCode).then(() => {
-      addToast({ type: 'success', message: '对接码已复制到剪贴板' })
-    }).catch(() => {
-      addToast({ type: 'error', message: '复制失败，请手动复制' })
-    })
-  }
-
-  // 加载分销秘钥
+  // 加载接口秘钥
   const loadSecretKey = async () => {
     try {
       setSecretKeyLoading(true)
@@ -223,13 +144,13 @@ export function PersonalSettings() {
     }
   }
 
-  // 更换分销秘钥
+  // 更换接口秘钥
   const handleResetSecretKey = async () => {
     try {
       setResettingSecretKey(true)
       const result = await resetSecretKey()
       if (result.success) {
-        addToast({ type: 'success', message: '分销秘钥已更换' })
+        addToast({ type: 'success', message: '秘钥已更换' })
         if (result.data?.secret_key) {
           setSecretKey(result.data.secret_key)
         } else {
@@ -239,14 +160,14 @@ export function PersonalSettings() {
         addToast({ type: 'error', message: result.message || '更换失败' })
       }
     } catch {
-      addToast({ type: 'error', message: '更换分销秘钥失败' })
+      addToast({ type: 'error', message: '更换秘钥失败' })
     } finally {
       setResettingSecretKey(false)
       setSecretKeyResetConfirmOpen(false)
     }
   }
 
-  // 复制分销秘钥
+  // 复制接口秘钥
   const handleCopySecretKey = () => {
     if (!secretKey) return
     navigator.clipboard.writeText(secretKey).then(() => {
@@ -254,44 +175,6 @@ export function PersonalSettings() {
     }).catch(() => {
       addToast({ type: 'error', message: '复制失败，请手动复制' })
     })
-  }
-
-  // 保存对接卡密秘钥
-  const handleSaveCardSecretKey = async () => {
-    try {
-      setSavingCardSecretKey(true)
-      const result = await updateUserSetting(CARD_SECRET_KEY, cardSecretKey.trim(), '对接卡密秘钥')
-      if (result.success) {
-        addToast({ type: 'success', message: '对接卡密秘钥已保存' })
-      } else {
-        addToast({ type: 'error', message: result.message || '保存失败' })
-      }
-    } catch {
-      addToast({ type: 'error', message: '保存对接卡密秘钥失败' })
-    } finally {
-      setSavingCardSecretKey(false)
-    }
-  }
-
-  // 一键创建对接卡密秘钥：调用外部密钥服务创建并自动保存到当前用户
-  const handleCreateCardSecretKey = async () => {
-    // 已存在则禁止创建，提示联系管理员重置
-    if (cardSecretKey.trim()) {
-      addToast({ type: 'warning', message: '对接卡密秘钥已存在，如需重新创建请联系管理员重置' })
-      return
-    }
-    try {
-      setCreatingCardSecretKey(true)
-      const result = await createCardSecretKey()
-      if (result.success && result.data?.key_value) {
-        setCardSecretKey(result.data.key_value)
-        addToast({ type: 'success', message: result.message || '对接卡密秘钥创建成功' })
-      } else {
-        addToast({ type: 'error', message: result.message || '创建失败' })
-      }
-    } finally {
-      setCreatingCardSecretKey(false)
-    }
   }
 
   const loadSettlementRecords = async (page: number = 1, pageSize: number = settlementPageSize) => {
@@ -320,7 +203,6 @@ export function PersonalSettings() {
 
   useEffect(() => {
     loadSettings()
-    loadDockCode()
     loadSecretKey()
   }, [_hasHydrated, isAuthenticated, token])
 
@@ -424,20 +306,6 @@ export function PersonalSettings() {
   const openSettlementModal = async () => {
     setShowSettlementModal(true)
     await loadSettlementRecords(1, settlementPageSize)
-  }
-
-  // 保存联系方式
-  const handleSaveContact = async () => {
-    try {
-      setSavingContact(true)
-      await updateUserSetting(CONTACT_WECHAT_KEY, contactWechat, '微信联系方式')
-      await updateUserSetting(CONTACT_QQ_KEY, contactQQ, 'QQ联系方式')
-      addToast({ type: 'success', message: '联系方式保存成功' })
-    } catch {
-      addToast({ type: 'error', message: '保存联系方式失败' })
-    } finally {
-      setSavingContact(false)
-    }
   }
 
   // 修改密码
@@ -635,51 +503,19 @@ export function PersonalSettings() {
         </div>
       </div>
 
-      {/* 分销管理 */}
+      {/* 接口秘钥（外部调用本系统过滑块接口时的身份校验） */}
       <div className="vben-card">
         <div className="vben-card-header">
           <h2 className="vben-card-title">
             <Link2 className="w-4 h-4" />
-            分销管理
+            接口秘钥
           </h2>
         </div>
         <div className="vben-card-body space-y-4">
-          <div>
-            <label className="input-label">对接码</label>
-            <p className="text-xs text-gray-500 mb-2">对接码用于分销商识别您的身份，分享给下级分销商即可对接您的卡券</p>
-            <div className="flex items-center gap-3">
-              {dockCodeLoading ? (
-                <div className="text-sm text-gray-400">加载中...</div>
-              ) : (
-                <div className="flex items-center gap-2 px-4 py-2.5 bg-gray-50 dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 font-mono text-lg tracking-widest font-semibold text-gray-900 dark:text-white select-all">
-                  {dockCode || '-'}
-                </div>
-              )}
-              <button
-                onClick={handleCopyDockCode}
-                disabled={!dockCode}
-                className="btn-ios-secondary text-sm"
-                title="复制对接码"
-              >
-                <Copy className="w-4 h-4" />
-                复制
-              </button>
-              <button
-                onClick={() => setResetConfirmOpen(true)}
-                disabled={resettingDockCode}
-                className="btn-ios-secondary text-sm text-amber-600 dark:text-amber-400"
-                title="重置对接码"
-              >
-                <RotateCcw className={`w-4 h-4 ${resettingDockCode ? 'animate-spin' : ''}`} />
-                重置
-              </button>
-            </div>
-          </div>
-
           {/* 秘钥设置 */}
           <div>
             <label className="input-label">秘钥</label>
-            <p className="text-xs text-gray-500 mb-2">分销秘钥为32位随机字符，全局唯一，用于分销接口的身份校验。请妥善保管，可随时更换。</p>
+            <p className="text-xs text-gray-500 mb-2">32位随机字符，全局唯一，用于外部调用本系统过滑块接口时的身份校验。请妥善保管，可随时更换。</p>
             <div className="flex items-center gap-3 flex-wrap">
               {secretKeyLoading ? (
                 <div className="text-sm text-gray-400">加载中...</div>
@@ -709,85 +545,6 @@ export function PersonalSettings() {
             </div>
           </div>
 
-          {/* 对接卡密秘钥设置 */}
-          <div>
-            <label className="input-label">对接卡密秘钥</label>
-            <p className="text-xs text-gray-500 mb-2">用于「分销卡券」页面对接上游卡券系统的鉴权秘钥，请妥善保管。修改后点击「保存」生效。</p>
-            <div className="flex items-center gap-3 flex-wrap">
-              <div className="relative flex-1 min-w-[260px]">
-                <input
-                  type="text"
-                  value={cardSecretKey}
-                  onChange={(e) => setCardSecretKey(e.target.value)}
-                  placeholder="请输入对接卡密秘钥"
-                  className="input-ios pr-10"
-                  style={{ WebkitTextSecurity: showCardSecretKey ? 'none' : 'disc' } as React.CSSProperties}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowCardSecretKey(!showCardSecretKey)}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 transition-colors"
-                  title={showCardSecretKey ? '隐藏' : '显示'}
-                >
-                  {showCardSecretKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-              <button
-                onClick={handleCreateCardSecretKey}
-                disabled={creatingCardSecretKey || !!cardSecretKey.trim()}
-                className="btn-ios-secondary text-sm"
-                title={cardSecretKey.trim() ? '秘钥已存在，如需重新创建请联系管理员重置' : '一键创建对接卡密秘钥'}
-              >
-                {creatingCardSecretKey ? <ButtonLoading /> : <Plus className="w-4 h-4" />}
-                创建
-              </button>
-              <button
-                onClick={handleSaveCardSecretKey}
-                disabled={savingCardSecretKey}
-                className="btn-ios-primary text-sm"
-                title="保存对接卡密秘钥"
-              >
-                {savingCardSecretKey ? <ButtonLoading /> : <Save className="w-4 h-4" />}
-                保存
-              </button>
-            </div>
-          </div>
-
-          {/* 联系方式 */}
-          <div>
-            <label className="input-label">联系方式</label>
-            <p className="text-xs text-gray-500 mb-2">设置您的微信和QQ，方便分销商联系您</p>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="input-label">微信</label>
-                <input
-                  type="text"
-                  value={contactWechat}
-                  onChange={(e) => setContactWechat(e.target.value)}
-                  placeholder="请输入微信号"
-                  className="input-ios"
-                />
-              </div>
-              <div>
-                <label className="input-label">QQ</label>
-                <input
-                  type="text"
-                  value={contactQQ}
-                  onChange={(e) => setContactQQ(e.target.value)}
-                  placeholder="请输入QQ号"
-                  className="input-ios"
-                />
-              </div>
-            </div>
-            <button
-              onClick={handleSaveContact}
-              disabled={savingContact}
-              className="btn-ios-primary mt-3"
-            >
-              {savingContact ? <ButtonLoading /> : <Save className="w-4 h-4" />}
-              保存联系方式
-            </button>
-          </div>
         </div>
       </div>
 
@@ -880,24 +637,11 @@ export function PersonalSettings() {
         </div>
       </div>
 
-      {/* 重置对接码确认弹窗 */}
-      <ConfirmModal
-        isOpen={resetConfirmOpen}
-        title="重置对接码"
-        message="确定要重置对接码吗？重置后旧对接码将失效，请确保已通知相关分销商。"
-        confirmText="确定重置"
-        cancelText="取消"
-        type="warning"
-        loading={resettingDockCode}
-        onConfirm={handleResetDockCode}
-        onCancel={() => setResetConfirmOpen(false)}
-      />
-
       {/* 更换分销秘钥确认弹窗 */}
       <ConfirmModal
         isOpen={secretKeyResetConfirmOpen}
         title="更换秘钥"
-        message="确定要更换分销秘钥吗？更换后将生成新的32位秘钥，旧秘钥立即失效。"
+        message="确定要更换秘钥吗？更换后将生成新的32位秘钥，旧秘钥立即失效。"
         confirmText="确定更换"
         cancelText="取消"
         type="warning"

@@ -29,7 +29,6 @@ import {
   Timer,
   UserCog,
   Users,
-  Wallet,
 } from 'lucide-react'
 
 export interface NavItem {
@@ -58,7 +57,7 @@ export interface FirstLevelMenuOption {
 export const HIDDEN_MENU_SETTING_KEY = 'navigation.hidden_menu_keys'
 export const EXE_FORCED_HIDDEN_MENU_KEYS = ['product-publish'] as const
 
-const EXE_BLOCKED_PATH_PREFIXES = ['/accounts/shared-scan', '/shared-scan']
+const EXE_BLOCKED_PATH_PREFIXES: string[] = []
 
 export function isNavGroup(entry: NavEntry): entry is NavGroup {
   return 'children' in entry
@@ -79,13 +78,6 @@ export const mainNavItems: NavEntry[] = [
   { key: 'items', icon: Package, label: '商品管理', path: '/items' },
   { key: 'cards', icon: Ticket, label: '卡券管理', path: '/cards' },
   { key: 'orders', icon: ShoppingCart, label: '订单管理', path: '/orders' },
-  {
-    key: 'distribution',
-    icon: PackageSearch,
-    label: '分销管理',
-    children: [
-      ],
-  },
   {
     key: 'product-publish',
     icon: Store,
@@ -141,7 +133,6 @@ export const adminNavItems: NavEntry[] = [
     ],
   },
   { key: 'admin-scheduled-tasks', icon: Timer, label: '定时任务', path: '/admin/scheduled-tasks', adminOnly: true },
-  { key: 'admin-fund-flows', icon: Wallet, label: '资金流水', path: '/admin/fund-flows', adminOnly: true },
 ]
 
 export const bottomNavItems: NavItem[] = [
@@ -197,10 +188,7 @@ export function getVisibleBottomNavItems(items: NavItem[], hiddenMenuKeys: strin
   return items.filter((item) => !hiddenMenuKeys.includes(item.key) && !forcedHiddenMenuKeys.includes(item.key))
 }
 
-const routeParentKeyMap: Record<string, string> = {
-  '/accounts/shared-scan': 'accounts',
-  '/shared-scan': 'accounts',
-}
+const routeParentKeyMap: Record<string, string> = {}
 
 function getRouteParentEntry(path: string): NavEntry | NavItem | null {
   const parentKey = Object.entries(routeParentKeyMap).find(([routePath]) => matchesPath(path, routePath))?.[1]

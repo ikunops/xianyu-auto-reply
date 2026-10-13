@@ -114,43 +114,17 @@ async def reset_dock_code(
     user_service: UserService = Depends(deps.get_user_service),
     session: AsyncSession = Depends(deps.get_db_session),
 ) -> ApiResponse:
-    """重置当前用户的对接码，同时清除所有绑定记录和相关对接记录"""
-    from sqlalchemy import delete as sql_delete
-    from common.models.dock_code_binding import DockCodeBinding
-    from common.models.dock_record import DockRecord
-    from common.models.card import Card
+    """重置当前用户的对接码，同时清除所有绑定记录和相关对接记录。
 
+    个人版（lite）不含分销模块：dock_code_binding / dock_record 模型不存在，
+    此处仅重置对接码本身，不做关联记录清理。
+    """
     for _ in range(10):
         code = _generate_dock_code()
         current_user.dock_code = code
         try:
             await user_service.update(current_user, UserUpdate())
-
-            # 查出所有分销商对接该供应商卡券的一级对接记录ID
-            level1_ids_stmt = (
-                select(DockRecord.id)
-                .join(Card, Card.id == DockRecord.card_id)
-                .where(DockRecord.level == 1, Card.user_id == current_user.id)
-            )
-            level1_result = await session.execute(level1_ids_stmt)
-            level1_ids = [row[0] for row in level1_result.all()]
-
-            if level1_ids:
-                # 先删除二级对接记录
-                await session.execute(
-                    sql_delete(DockRecord).where(DockRecord.parent_dock_id.in_(level1_ids))
-                )
-                # 再删除一级对接记录
-                await session.execute(
-                    sql_delete(DockRecord).where(DockRecord.id.in_(level1_ids))
-                )
-
-            # 删除所有绑定记录
-            await session.execute(
-                sql_delete(DockCodeBinding).where(DockCodeBinding.target_user_id == current_user.id)
-            )
-            await session.commit()
-            return ApiResponse(success=True, message="对接码已重置，所有已绑定的分销商及对接记录已清除")
+            return ApiResponse(success=True, message="对接码已重置")
         except Exception:
             current_user.dock_code = None
             continue
