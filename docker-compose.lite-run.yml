@@ -76,7 +76,10 @@ services:
       - PYTHONPATH=/opt/deps:/app:/app/websocket:/app/common
       - WEBSOCKET_PORT=8090
       - HOST=0.0.0.0
-      - MAX_CAPTCHA_CONCURRENT=3
+      # 4 核机：多个 Chromium 并发会互相拖到全部超时，串行反而更快
+      - MAX_CAPTCHA_CONCURRENT=1
+      # 滑块浏览器超时（秒）：负载高时 Chromium 启动就要十几秒
+      - SLIDER_BROWSER_TIMEOUT=45
       - BROWSER_HEADLESS=true
       - AUTO_START_WEBSOCKET=true
       - CAPTCHA_DRISSIONPAGE_FALLBACK_ENABLED=true
@@ -106,7 +109,8 @@ services:
       start_period: 90s
 
   scheduler:
-    image: xianyu-auto-reply-scheduler:latest
+    # lite 专用镜像：不含 Playwright/Chromium（scheduler 不起浏览器），体积 1.69GB → 约 0.9GB
+    image: xianyu-lite-scheduler:latest
     container_name: lite-scheduler
     restart: unless-stopped
     working_dir: /app

@@ -1,0 +1,37 @@
+# Scheduler 服务 Dockerfile（lite 个人版：不含 Playwright / Chromium）
+# 依据：scheduler 的全部定时任务（擦亮/补发货/续期/备份/日切换等）都不起浏览器；
+# 浏览器只在 websocket（滑块验证）与 backend-web（发布/搜索）里使用。
+# 个人版去掉 chromium 安装，镜像体积从 1.69GB 降到约 0.9GB。
+
+FROM python:3.11-slim
+
+# 配置国内镜像源
+RUN sed -i 's|deb.debian.org|mirrors.aliyun.com|g' /etc/apt/sources.list.d/debian.sources 2>/dev/null || \
+    sed -i 's|deb.debian.org|mirrors.aliyun.com|g' /etc/apt/sources.list 2>/dev/null || true
+RUN pip config set global.index-url https://pypi.tuna.tsinghua.edu.cn/simple
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y curl ca-certificates gcc \
+    && update-ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY common /app/common
+COPY scheduler /app/scheduler
+
+# 从 pyproject.toml 提取依赖并安装
+RUN python - <<'PYEOF' && pip install --no-cache-dir -r /tmp/requirements.txt
+import tomllib
+deps = tomllib.load(open('/app/scheduler/pyproject.toml','rb')).get('project',{}).get('dependencies',[])
+open('/tmp/requirements.txt','w').write('\n'.join(deps))
+PYEOF
+
+RUN mkdir -p /app/scheduler/logs
+
+EXPOSE 8091
+
+ENV PYTHONUNBUFFERED=1
+ENV PYTHONPATH=/app
+ENV TZ=Asia/Shanghai
+
+CMD ["python", "scheduler/main.py"]
