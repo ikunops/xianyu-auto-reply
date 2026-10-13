@@ -1,13 +1,13 @@
 /**
  * 公共页面顶部导航栏组件
  *
- * 用于登录页、注册页、获取激活码、激活码续期等无需登录的页面
- * 包含：首页、获取激活码、激活码续期 三个菜单
+ * 用于登录页、注册页等无需登录的页面
+ * 说明：个人版（lite）已移除激活码相关页面，导航仅保留首页
  * 支持手机端响应式（汉堡菜单）
  */
 import { Link, useLocation } from 'react-router-dom'
 import { useState, useEffect } from 'react'
-import { Home, Key, RefreshCw, Menu, X, MessageSquare, Sun, Moon } from 'lucide-react'
+import { Home, Menu, X, MessageSquare, Sun, Moon } from 'lucide-react'
 import { getDefaultLoginBrandingSettings, LOGIN_BRANDING_UPDATED_EVENT } from '@/api/settings'
 import { getLoginBrandingSettings } from '@/api/auth'
 import type { LoginBrandingSettings } from '@/types'
@@ -17,8 +17,6 @@ import { initializeThemeMode, toggleThemeMode } from '@/utils/theme'
 /** 导航菜单项定义 */
 const NAV_ITEMS = [
   { path: '/login', label: '首页', icon: Home },
-  { path: '/get-activation', label: '获取激活码', icon: Key },
-  { path: '/renew-activation', label: '激活码续期', icon: RefreshCw },
 ]
 
 interface AuthNavbarProps {

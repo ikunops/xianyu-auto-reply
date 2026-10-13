@@ -108,6 +108,54 @@ async def login_user(
     )
 
 
+@router.post("/auto-login", response_model=LoginResponse)
+async def auto_login(
+    session: AsyncSession = Depends(deps.get_db_session),
+    auth_service: AuthService = Depends(deps.get_auth_service),
+) -> LoginResponse:
+    """个人版自动登录：无需凭据直接签发管理员令牌。
+
+    个人自用场景（lite 版）不需要登录后台——服务部署完就该直接能操作。
+    开关：system_settings 的 auth.auto_login_enabled（默认 true）。
+    关闭后本端点返回失败，前端回退到正常登录页。
+
+    安全说明：本端点不做身份校验，**只应部署在可信内网**。
+    如需对外暴露，请把 auth.auto_login_enabled 设为 false。
+    """
+    from sqlalchemy import select
+
+    from app.services.system_setting_service import SystemSettingService
+
+    svc = SystemSettingService(session)
+    all_settings = await svc.list_settings()
+    enabled = all_settings.get("auth.auto_login_enabled")
+    if enabled is not None and str(enabled).strip().lower() in ("false", "0", "no", "off"):
+        return LoginResponse(success=False, message="自动登录已关闭，请使用账号密码登录")
+
+    # 取第一个可用的管理员账号（个人版只有一个）
+    result = await session.execute(
+        select(User).where(User.role == UserRole.ADMIN, User.status == UserStatus.ACTIVE).order_by(User.id)
+    )
+    user = result.scalars().first()
+    if not user:
+        # 没有管理员则退回任意可用账号，避免部署后完全进不去
+        result = await session.execute(select(User).where(User.status == UserStatus.ACTIVE).order_by(User.id))
+        user = result.scalars().first()
+    if not user:
+        return LoginResponse(success=False, message="没有可用账号")
+
+    return LoginResponse(
+        success=True,
+        message="自动登录成功",
+        token=auth_service.create_access_token(user),
+        refresh_token=auth_service.create_refresh_token(user),
+        user_id=user.id,
+        username=user.username,
+        is_admin=user.role == UserRole.ADMIN,
+        account_limit=user.account_limit,
+    )
+
+
 @router.get("/verify", response_model=VerifyResponse)
 async def verify_token(
     request: Request,

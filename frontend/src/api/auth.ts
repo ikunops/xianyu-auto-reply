@@ -42,6 +42,14 @@ export const login = (data: LoginRequest): Promise<LoginResponse> => {
 }
 
 // 验证 Token
+/**
+ * 个人版自动登录：无需凭据直接获取管理员令牌。
+ * 后端 /auth/auto-login 由 system_settings 的 auth.auto_login_enabled 控制（默认开）。
+ */
+export const autoLogin = (): Promise<LoginResponse> => {
+  return post<LoginResponse>(`${AUTH_PREFIX}/auto-login`, {})
+}
+
 export const verifyToken = (): Promise<{ authenticated: boolean; user_id?: number; username?: string; is_admin?: boolean; account_limit?: number | null }> => {
   return get(`${AUTH_PREFIX}/verify`)
 }

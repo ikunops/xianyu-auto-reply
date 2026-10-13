@@ -4,7 +4,7 @@ import { useAuthStore } from '@/store/authStore'
 import { MainLayout } from '@/components/layout/MainLayout'
 import { Toast } from '@/components/common/Toast'
 import { DisclaimerModal } from '@/components/common/DisclaimerModal'
-import { verifyToken } from '@/api/auth'
+import { verifyToken, autoLogin } from '@/api/auth'
 import { getHiddenMenuKeysFromSettings, getPublicSystemSettings, getSystemSettings, getUserSetting, normalizeDisclaimerSettings, updateUserSetting } from '@/api/settings'
 import { getMenuAccessFallbackPath, isPathBlockedForUser } from '@/config/navigation'
 import { useMenuVisibilityStore } from '@/store/menuVisibilityStore'
@@ -109,8 +109,30 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
       checkingRef.current = true
       
       // 优先使用 store 中的 token，其次是 localStorage
-      const token = storeToken || localStorage.getItem('auth_token')
-      
+      let token = storeToken || localStorage.getItem('auth_token')
+
+      // 个人版（lite）：无 token 时先尝试免密自动登录，成功则直接进后台。
+      // 后端 /auth/auto-login 可用 system_settings 的 auth.auto_login_enabled 关闭；
+      // 关闭或失败时回退到正常登录页。
+      if (!token) {
+        try {
+          const auto = await autoLogin()
+          if (auto.success && auto.token) {
+            localStorage.setItem('auth_token', auto.token)
+            if (auto.refresh_token) localStorage.setItem('refresh_token', auto.refresh_token)
+            setAuth(auto.token, auto.refresh_token || '', {
+              user_id: auto.user_id ?? 0,
+              username: auto.username || '',
+              is_admin: auto.is_admin || false,
+              account_limit: auto.account_limit,
+            })
+            token = auto.token
+          }
+        } catch {
+          // 自动登录不可用时静默回退到登录页
+        }
+      }
+
       if (!token) {
         setAuthState('unauthenticated')
         setMenuState('ready')
