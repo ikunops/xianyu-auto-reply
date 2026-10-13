@@ -115,7 +115,7 @@ def _window_fail_count(cookie_id: str) -> int:
 
 
 _COOLDOWN_SETTINGS_TTL = 60.0
-_cooldown_settings_cache = {"at": 0.0, "enabled": True, "minutes": 60, "threshold": 5}
+_cooldown_settings_cache = {"at": 0.0, "enabled": True, "minutes": 180, "threshold": 5}
 
 
 async def _read_cooldown_settings() -> dict:
@@ -136,7 +136,7 @@ async def _read_cooldown_settings() -> dict:
         _cooldown_settings_cache.update({
             "at": now,
             "enabled": str(kv.get("captcha.cooldown_enabled", "true")).lower() in ("1", "true", "yes", "on"),
-            "minutes": max(1, int(float(kv.get("captcha.cooldown_minutes", "60") or 60))),
+            "minutes": max(1, int(float(kv.get("captcha.cooldown_minutes", "180") or 180))),
             "threshold": max(1, int(float(kv.get("captcha.fail_threshold", "5") or 5))),
         })
     except Exception as _e:  # noqa: BLE001
@@ -1034,10 +1034,13 @@ class CookieTokenManager:
         return await self.refresh_token()
 
     async def refresh_token(self, captcha_retry_count: int = 0, token_expiry_retry_count: int = 0):
-        # 冷却期检查：10 分钟内失败达阈值则直接跳过本轮刷新，避免无谓地反复起浏览器
+        # 冷却期检查：窗口内失败达阈值则直接跳过本轮刷新，避免无谓地反复起浏览器。
+        # 关键：必须设置 last_token_refresh_status，否则外层主循环读到的还是上一次的状态，
+        # 会按"5 秒快速重试"处理（实测主号曾因此每 5 秒空转刷屏）。
         try:
             _cd_left = await _cooldown_remaining(self.cookie_id)
             if _cd_left > 0:
+                self.last_token_refresh_status = "skipped_cooldown"
                 logger.info(f"【{self.cookie_id}】冷却中（剩余 {_cd_left/60:.1f} 分钟），跳过本次 token 刷新")
                 return None
         except Exception:
