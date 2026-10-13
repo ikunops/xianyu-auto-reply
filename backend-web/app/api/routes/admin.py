@@ -559,11 +559,48 @@ async def list_backup_files(
 @router.get("/backup/download")
 async def download_database_backup(
     _: User = Depends(deps.get_current_admin_user),
-) -> JSONResponse:
-    """下载数据库备份（MySQL不支持直接下载）"""
-    return JSONResponse(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        content={"success": False, "message": "MySQL数据库不支持直接下载，请使用mysqldump工具"},
+):
+    """下载数据库备份。
+
+    SQLite（个人版）：数据库就是单个文件，直接用 sqlite3 的 backup API 做一致性快照
+    后返回（普通复制在写入时可能拿到半成品）。MySQL 模式（若仍在使用）保持原提示。
+    """
+    from common.core.config import get_settings
+
+    settings = get_settings()
+    if not settings.is_sqlite:
+        return JSONResponse(
+            status_code=status.HTTP_501_NOT_IMPLEMENTED,
+            content={"success": False, "message": "MySQL数据库不支持直接下载，请使用mysqldump工具"},
+        )
+
+    import os
+    import sqlite3
+    import tempfile
+    from datetime import datetime
+
+    from fastapi.responses import FileResponse
+
+    src = settings.sqlite_path
+    if not os.path.exists(src):
+        return JSONResponse(status_code=404, content={"success": False, "message": "数据库文件不存在"})
+
+    tmp_dir = tempfile.mkdtemp(prefix="xybak_")
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    dst = os.path.join(tmp_dir, f"xianyu_{stamp}.db")
+
+    # 一致性快照：源库以只读方式打开，避免影响正在运行的写入
+    src_conn = sqlite3.connect(f"file:{src}?mode=ro", uri=True)
+    dst_conn = sqlite3.connect(dst)
+    with dst_conn:
+        src_conn.backup(dst_conn)
+    dst_conn.close()
+    src_conn.close()
+
+    return FileResponse(
+        dst,
+        media_type="application/octet-stream",
+        filename=f"xianyu_{stamp}.db",
     )
 
 

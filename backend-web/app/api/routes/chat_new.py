@@ -33,7 +33,7 @@ from common.schemas.common import ApiResponse
 from common.utils.auth_scope import is_admin_user
 from common.utils.xianyu_utils import trans_cookies
 from common.utils.xianyu_message_parser import load_content_json, interpret_content
-from sqlalchemy import func, select
+from sqlalchemy import func, select, case
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
@@ -100,8 +100,9 @@ async def list_accounts(
             select(XYAccount)
             .where(*base_where)
             .order_by(
-                # active排前面
-                func.IF(XYAccount.status == "active", 0, 1),
+                # active 排前面。用标准 case() 而非 MySQL 专有的 IF()，
+                # 以便 SQLite（个人版）与 MySQL 共用同一份代码
+                case((XYAccount.status == "active", 0), else_=1),
                 XYAccount.id.desc(),
             )
             .offset((page - 1) * page_size)
