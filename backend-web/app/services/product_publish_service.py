@@ -58,7 +58,12 @@ class ProductMaterialService:
                 "share_url": r[3] or "",
                 "extract_code": r[4] or "",
                 "link_status": r[5] or "",
-                "last_check_at": r[6].isoformat() if r[6] else None,
+                # raw SQL 读出的 last_check_at：MySQL 返回 datetime，SQLite 返回 str。
+                # 统一处理，避免 .isoformat() 在 str 上抛属性错误（实测导致素材列表整页 500）。
+                "last_check_at": (
+                    r[6].isoformat() if hasattr(r[6], "isoformat")
+                    else (str(r[6]) if r[6] else None)
+                ),
                 "is_primary": bool(r[7]),
             })
         return out
