@@ -13,6 +13,7 @@ Cookie/Token管理模块
 import asyncio
 import json
 import time
+from datetime import datetime
 import aiohttp
 import requests
 from typing import Optional
@@ -388,6 +389,14 @@ class CookieTokenManager:
                 if row:
                     token_val, device_id_val, expire_at = row
                     now = get_beijing_now_naive()
+                    # SQLite 返回的 DATETIME 是字符串（不是 datetime 对象），
+                    # 直接与 datetime 比较会抛 TypeError，导致缓存永远"读取失败"、
+                    # 每 3 分钟重新申请 token（实测曾因此持续触发风控）。
+                    if isinstance(expire_at, str):
+                        try:
+                            expire_at = datetime.fromisoformat(expire_at.replace(' ', 'T'))
+                        except ValueError:
+                            expire_at = None
                     # 检查是否过期
                     if expire_at and expire_at > now:
                         remaining = expire_at - now

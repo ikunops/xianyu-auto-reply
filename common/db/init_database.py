@@ -1725,7 +1725,7 @@ class DatabaseInitializer:
                 'xy_token_cache': (
                     'CREATE TABLE IF NOT EXISTS xy_token_cache ('
                     ' id INTEGER PRIMARY KEY AUTOINCREMENT,'
-                    ' user_id VARCHAR(128) NOT NULL,'
+                    ' user_id VARCHAR(128) NOT NULL UNIQUE,'
                     ' token TEXT NOT NULL,'
                     ' device_id VARCHAR(128) NOT NULL,'
                     ' expire_at DATETIME NOT NULL,'
