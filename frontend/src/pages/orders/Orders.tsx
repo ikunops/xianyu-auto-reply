@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { motion } from 'framer-motion'
-import { ShoppingCart, RefreshCw, Search, Trash2, Eye, X, Send, Loader2, Settings, Filter, Ban } from 'lucide-react'
+import { ShoppingCart, RefreshCw, Search, Trash2, Eye, X, Send, Loader2, Settings, Filter, Ban, ExternalLink } from 'lucide-react'
 import { fetchXianyuOrders, getOrders, deleteOrder, batchDeleteOrders, getOrderDetail, manualDelivery, type OrderDetail, type OrderFilterParams } from '@/api/orders'
 import { getAccountDetails } from '@/api/accounts'
 import { useUIStore } from '@/store/uiStore'
@@ -660,8 +660,21 @@ export function Orders() {
                           case 'item_id':
                             return (
                               <td key={col.key} className="whitespace-nowrap text-sm text-slate-700 dark:text-slate-200">
-                                <div className="group relative cursor-pointer">
-                                  <span>{order.item_id}</span>
+                                <div className="group relative">
+                                  {order.item_id ? (
+                                    <a
+                                      href={`https://www.goofish.com/item?id=${order.item_id}`}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1 hover:text-blue-500 hover:underline"
+                                      title={order.item_title || '在闲鱼打开该商品'}
+                                    >
+                                      {order.item_id}
+                                      <ExternalLink className="w-3 h-3 opacity-50" />
+                                    </a>
+                                  ) : (
+                                    <span className="text-gray-400">-</span>
+                                  )}
                                   {order.item_title && (
                                     <div className="absolute left-0 top-full mt-1 z-50 hidden group-hover:block bg-gray-800 text-white text-xs rounded-lg px-3 py-2 max-w-xs whitespace-normal shadow-lg">
                                       {order.item_title}
