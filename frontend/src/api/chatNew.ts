@@ -4,7 +4,7 @@
  * 提供账号连接管理、会话列表、聊天记录等接口，
  * 以及 WebSocket 实时消息推送连接
  */
-import { del, get, post, put } from '@/utils/request'
+import { get, post } from '@/utils/request'
 
 const PREFIX = '/api/v1/chat-new'
 
@@ -35,12 +35,6 @@ export interface CustomerOrder {
   placed_at: string
 }
 
-export interface QuickPhrase {
-  id: number
-  title: string
-  content: string
-  sort_order: number
-}
 
 /** 会话 */
 export interface Conversation {
@@ -241,34 +235,6 @@ export const getCustomerOrders = async (
     `${PREFIX}/customer-orders/${accountId}/${buyerId}?${params.toString()}`,
   )
   return res.data || []
-}
-
-export const getQuickPhrases = async (): Promise<QuickPhrase[]> => {
-  const res = await get<{ success: boolean; data: QuickPhrase[] }>(`${PREFIX}/quick-phrases`)
-  return res.data || []
-}
-
-export const createQuickPhrase = async (
-  phrase: Omit<QuickPhrase, 'id'>,
-): Promise<{ success: boolean; data: QuickPhrase; message: string }> => {
-  const res = await post<{ success: boolean; data: QuickPhrase; message: string }>(`${PREFIX}/quick-phrases`, phrase)
-  if (!res.success) throw new Error(res.message || '添加快捷短语失败')
-  return res
-}
-
-export const updateQuickPhrase = async (
-  id: number,
-  phrase: Omit<QuickPhrase, 'id'>,
-): Promise<{ success: boolean; data: QuickPhrase; message: string }> => {
-  const res = await put<{ success: boolean; data: QuickPhrase; message: string }>(`${PREFIX}/quick-phrases/${id}`, phrase)
-  if (!res.success) throw new Error(res.message || '更新快捷短语失败')
-  return res
-}
-
-export const deleteQuickPhrase = async (id: number): Promise<{ success: boolean; message: string }> => {
-  const res = await del<{ success: boolean; message: string }>(`${PREFIX}/quick-phrases/${id}`)
-  if (!res.success) throw new Error(res.message || '删除快捷短语失败')
-  return res
 }
 
 // ==================== WebSocket 实时推送 ====================

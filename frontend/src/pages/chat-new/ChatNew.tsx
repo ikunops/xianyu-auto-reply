@@ -18,10 +18,6 @@ import {
   queryUserInfos,
   getAccountProfile,
   getCustomerOrders,
-  getQuickPhrases,
-  createQuickPhrase,
-  updateQuickPhrase,
-  deleteQuickPhrase,
   recallMessage,
   getOfficialBlacklistStatus,
   changeOfficialBlacklist,
@@ -29,13 +25,11 @@ import {
   type Conversation,
   type ChatMessage,
   type CustomerOrder,
-  type QuickPhrase,
 } from '@/api/chatNew'
 import { cancelOrder, fetchXianyuOrders, getOrderDetail, manualDelivery, noLogisticsDelivery, type OrderDetail } from '@/api/orders'
 import { useChatNewWs } from './useChatNewWs'
 import { ConfirmModal } from '@/components/common/ConfirmModal'
 import { CustomerOrdersPanel } from './CustomerOrdersPanel'
-import { QuickPhrasesPanel } from './QuickPhrasesPanel'
 import { OrderDetailModal } from './OrderDetailModal'
 
 /** 检查昵称是否为纯数字（如用户ID），纯数字视为无效昵称 */
@@ -109,12 +103,6 @@ export function ChatNew() {
     type: 'warning' | 'danger' | 'info'
   } | null>(null)
   const confirmResolverRef = useRef<((confirmed: boolean) => void) | null>(null)
-  const [quickPhrases, setQuickPhrases] = useState<QuickPhrase[]>([])
-  const [editingPhraseId, setEditingPhraseId] = useState<number | null>(null)
-  const [phraseTitle, setPhraseTitle] = useState('')
-  const [phraseContent, setPhraseContent] = useState('')
-  const [savingPhrase, setSavingPhrase] = useState(false)
-
   // 手动管理 WebSocket 连接的账号列表（仅用户显式操作时加入，页面刷新不自动重连）
   const [wsAccountIds, setWsAccountIds] = useState<string[]>([])
 
@@ -630,55 +618,6 @@ export function ChatNew() {
     const timer = window.setInterval(() => { void loadCustomerOrders(true) }, 15000)
     return () => window.clearInterval(timer)
   }, [activeCid, loadCustomerOrders])
-
-  const loadQuickPhrases = useCallback(async () => {
-    try {
-      setQuickPhrases(await getQuickPhrases())
-    } catch (e: any) {
-      addToast({ message: e.message || '获取快捷短语失败', type: 'error' })
-    }
-  }, [addToast])
-
-  useEffect(() => {
-    loadQuickPhrases()
-  }, [loadQuickPhrases])
-
-  const resetPhraseForm = () => {
-    setEditingPhraseId(null)
-    setPhraseTitle('')
-    setPhraseContent('')
-  }
-
-  const handleSavePhrase = async () => {
-    if (!phraseTitle.trim() || !phraseContent.trim() || savingPhrase) return
-    setSavingPhrase(true)
-    try {
-      const payload = { title: phraseTitle.trim(), content: phraseContent.trim(), sort_order: 0 }
-      if (editingPhraseId) {
-        await updateQuickPhrase(editingPhraseId, payload)
-      } else {
-        await createQuickPhrase(payload)
-      }
-      resetPhraseForm()
-      await loadQuickPhrases()
-      addToast({ message: editingPhraseId ? '快捷短语已更新' : '快捷短语已添加', type: 'success' })
-    } catch (e: any) {
-      addToast({ message: e.message || '保存快捷短语失败', type: 'error' })
-    } finally {
-      setSavingPhrase(false)
-    }
-  }
-
-  const handleDeletePhrase = async (id: number) => {
-    if (!(await requestConfirm({ message: '确认删除这条快捷短语吗？', confirmText: '删除', type: 'danger' }))) return
-    try {
-      await deleteQuickPhrase(id)
-      if (editingPhraseId === id) resetPhraseForm()
-      await loadQuickPhrases()
-    } catch (e: any) {
-      addToast({ message: e.message || '删除快捷短语失败', type: 'error' })
-    }
-  }
 
   const handleSyncOrders = async () => {
     if (!activeAccountId || loadingOrders) return
@@ -1504,22 +1443,6 @@ export function ChatNew() {
           onCancel={handleCancelOrder}
           onNoLogistics={handleNoLogisticsDelivery}
           onDeliver={handleDeliverOrder}
-        />
-        <QuickPhrasesPanel
-          phrases={quickPhrases}
-          activeCid={activeCid}
-          sending={sending}
-          editingPhraseId={editingPhraseId}
-          phraseTitle={phraseTitle}
-          phraseContent={phraseContent}
-          savingPhrase={savingPhrase}
-          onSend={(content) => sendMessageText(content)}
-          onEdit={(phrase) => { setEditingPhraseId(phrase.id); setPhraseTitle(phrase.title); setPhraseContent(phrase.content) }}
-          onDelete={handleDeletePhrase}
-          onReset={resetPhraseForm}
-          onTitleChange={setPhraseTitle}
-          onContentChange={setPhraseContent}
-          onSave={handleSavePhrase}
         />
       </div>
       </div>
