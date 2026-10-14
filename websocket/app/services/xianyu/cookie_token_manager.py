@@ -27,6 +27,24 @@ from common.utils.xianyu_utils import trans_cookies, generate_sign
 from common.utils.time_utils import get_beijing_now_naive, random_token_cache_expiry
 
 
+def _coerce_dt(value):
+    """把数据库读出的时间值统一成 datetime。
+
+    SQLite 的 DATETIME 列实际存 TEXT，raw SQL / fetchone 读出来是字符串；
+    MySQL 驱动则会自动转成 datetime。直接比较会抛 TypeError，
+    且异常常被上层 except 吞掉，表现为"缓存永远读不出来"这类隐蔽故障。
+    """
+    if value is None or isinstance(value, datetime):
+        return value
+    if isinstance(value, str):
+        try:
+            return datetime.fromisoformat(value.replace(" ", "T"))
+        except ValueError:
+            return None
+    return value
+
+
+
 # ==================== 解滑块失败退避 ====================
 # 目的：把「滑块失败 → 上层立刻重试」的风暴挡在起浏览器之前。
 # 实测（2026-09-25）：无退避时 30 分钟尝试 689 次、失败率 59%，每次起 2 个浏览器，
@@ -398,6 +416,7 @@ class CookieTokenManager:
                         except ValueError:
                             expire_at = None
                     # 检查是否过期
+                    expire_at = _coerce_dt(expire_at)
                     if expire_at and expire_at > now:
                         remaining = expire_at - now
                         remaining_hours = int(remaining.total_seconds() // 3600)

@@ -37,6 +37,23 @@ from common.utils.xianyu_utils import (
 )
 
 
+def _coerce_dt(value):
+    """把数据库读出的时间值统一成 datetime。
+
+    SQLite 的 DATETIME 列实际存 TEXT，raw SQL / fetchone 读出来是字符串；
+    MySQL 驱动则会自动转成 datetime。直接比较会抛 TypeError，
+    且异常常被上层 except 吞掉，表现为"缓存永远读不出来"这类隐蔽故障。
+    """
+    if value is None or isinstance(value, datetime):
+        return value
+    if isinstance(value, str):
+        try:
+            return datetime.fromisoformat(value.replace(" ", "T"))
+        except ValueError:
+            return None
+    return value
+
+
 # WebSocket连接地址
 WS_URL = "wss://wss-goofish.dingtalk.com/"
 # IM Token获取地址
@@ -508,6 +525,7 @@ class GoofishImClient:
                 if row:
                     token_val, device_id_val, expire_at = row
                     now = get_beijing_now_naive()
+                    expire_at = _coerce_dt(expire_at)
                     if expire_at and expire_at > now:
                         remaining = expire_at - now
                         hours = int(remaining.total_seconds() // 3600)
