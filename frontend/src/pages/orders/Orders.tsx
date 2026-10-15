@@ -80,6 +80,7 @@ export function Orders() {
   const [totalPages, setTotalPages] = useState(0)
   const [ordersLoading, setOrdersLoading] = useState(false)
   const [fetchingXianyuOrders, setFetchingXianyuOrders] = useState(false)
+  const [fetchAllConfirm, setFetchAllConfirm] = useState(false)
   
   // 筛选状态
   const [filters, setFilters] = useState<OrderFilterParams>({
@@ -281,15 +282,11 @@ export function Orders() {
     }
   }
 
-  const handleFetchXianyuOrders = async () => {
-    // 未选择账号时给出提示，不再默认禁用按钮
-    if (!selectedAccount) {
-      addToast({ type: 'warning', message: '请先选择账号' })
-      return
-    }
+  // 实际执行订单同步：cookieId 为空表示同步全部活跃账号（后端 /fetch-xianyu 已支持）
+  const doFetchXianyuOrders = async (cookieId?: string) => {
     setFetchingXianyuOrders(true)
     try {
-      const result = await fetchXianyuOrders(selectedAccount || undefined)
+      const result = await fetchXianyuOrders(cookieId || undefined)
       if (result.success) {
         const syncData = result.data
         addToast({
@@ -310,6 +307,15 @@ export function Orders() {
     } finally {
       setFetchingXianyuOrders(false)
     }
+  }
+
+  const handleFetchXianyuOrders = () => {
+    // 未选择账号时不再直接拒绝：后端支持全量同步，这里弹确认框说明耗时即可
+    if (!selectedAccount) {
+      setFetchAllConfirm(true)
+      return
+    }
+    doFetchXianyuOrders(selectedAccount)
   }
 
   // 勾选操作
@@ -1261,6 +1267,29 @@ export function Orders() {
           </div>
         </div>
       )}
+
+      {/* 未选账号时的全量同步确认弹窗 */}
+      <ConfirmModal
+        isOpen={fetchAllConfirm}
+        title="同步全部账号的订单"
+        message={
+          accounts.length > 0
+            ? `当前未筛选账号，将同步全部 ${accounts.length} 个账号近 3 个月的订单，耗时可能较久。若只想同步某一个账号，请先点「筛选」并在「筛选账号」中选择。确定继续吗？`
+            : '当前未筛选账号，将同步全部活跃账号近 3 个月的订单，耗时可能较久。确定继续吗？'
+        }
+        confirmText="开始同步"
+        cancelText="去筛选账号"
+        type="warning"
+        loading={fetchingXianyuOrders}
+        onConfirm={() => {
+          setFetchAllConfirm(false)
+          doFetchXianyuOrders()
+        }}
+        onCancel={() => {
+          setFetchAllConfirm(false)
+          setShowFilters(true)
+        }}
+      />
 
       {/* 拉黑级别选择弹窗 */}
       {blacklistModal.open && (
