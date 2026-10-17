@@ -912,7 +912,16 @@ class ItemService:
 
     def _serialize_item(self, item: XYCatalogItem, account_id: str, default_reply_info: dict | None = None, has_card: bool = False) -> dict:
         metadata = item.metadata_json or {}
-        return {
+                # 最新统计（日采任务回写 metadata.stats.value；无则 None）
+        _meta_raw = getattr(item, 'metadata', None)
+        try:
+            _meta = json.loads(_meta_raw) if isinstance(_meta_raw, str) else (_meta_raw or {})
+        except Exception:
+            _meta = {}
+        _stats = (_meta.get('stats') or {}).get('value') or {}
+
+return {
+            'stats': _stats or None,
             "id": item.id,
             "cookie_id": account_id,
             "item_id": item.item_id,
