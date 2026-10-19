@@ -22,6 +22,7 @@ from app.services.product_publish_service import ProductMaterialService
 from app.services.publish_batch_status_service import PublishBatchStatusService
 from app.services.publish_execution_service import PublishExecutorService, PublishLogService
 from common.models.user import User, UserRole
+from common.utils.compliance_check import check_title_and_desc
 from common.schemas.common import ApiResponse
 from common.utils.local_image_upload import ImageUploadError, save_uploaded_image
 from common.utils.time_utils import get_beijing_now_naive
@@ -114,9 +115,16 @@ async def create_material(
     current_user: User = Depends(get_current_active_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
-    """创建商品素材"""
+    """创建商品素材（保存前做违规词校验，命中阻断级直接拒收）"""
+    payload = req.model_dump()
+    verdict = check_title_and_desc(payload.get("title"), payload.get("description"))
+    if not verdict["ok"]:
+        detail = "；".join(
+            "%s含「%s」：%s" % (h["field"], h["word"], h["reason"]) for h in verdict["block"]
+        )
+        return ApiResponse(success=False, message="文案校验未通过：" + detail)
     svc = ProductMaterialService(session)
-    material = await svc.create(current_user.id, req.model_dump())
+    material = await svc.create(current_user.id, payload)
     return ApiResponse(success=True, message="素材创建成功", data={"id": material.id})
 
 
@@ -191,14 +199,17 @@ async def update_material(
     current_user: User = Depends(get_current_active_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
-    """更新素材信息（管理员可修改任意素材）"""
+    """更新素材信息（管理员可修改任意素材；保存前做违规词校验）"""
+    fields = {k: v for k, v in req.model_dump().items() if v is not None}
+    verdict = check_title_and_desc(fields.get("title"), fields.get("description"))
+    if not verdict["ok"]:
+        detail = "；".join(
+            "%s含「%s」：%s" % (h["field"], h["word"], h["reason"]) for h in verdict["block"]
+        )
+        return ApiResponse(success=False, message="文案校验未通过：" + detail)
     svc = ProductMaterialService(session)
     query_user_id = None if _is_admin(current_user) else current_user.id
-    updated = await svc.update(
-        material_id,
-        query_user_id,
-        {k: v for k, v in req.model_dump().items() if v is not None},
-    )
+    updated = await svc.update(material_id, query_user_id, fields)
     if not updated:
         return ApiResponse(success=False, message="素材不存在或无权修改")
     return ApiResponse(success=True, message="素材更新成功")
