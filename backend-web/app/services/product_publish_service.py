@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.models.product_material import ProductMaterial
 from common.models.publish_log import PublishLog
+from common.models.xy_catalog_item import XYCatalogItem
 
 
 # ==================== 素材库服务 ====================
@@ -69,22 +70,57 @@ class ProductMaterialService:
         return out
 
     async def _build_published_map(self, material_ids: list[int]) -> dict[int, list[str]]:
-        """批量查询每条素材已被哪些账号成功发布过"""
+        """批量查询每条素材当前仍"在售"于哪些账号。
+
+        不能只看发布日志的成功记录：商品可能在平台侧被删除/下架（账号被清空、
+        违规删除、手动下架），此时本地 xy_catalog_items 也不再有记录，但历史
+        发布日志仍是 success。以日志为准会让「该账号已上架」永久为真，与实际
+        情况不符。
+
+        判定链：PublishLog(success) → 取该素材在每个账号最近一次成功的 item_id
+                → 该 item_id 必须仍存在于 xy_catalog_items（本地在售快照）
+                → 且未标记下架（off_shelf_seen_at 为空）
+        """
         if not material_ids:
             return {}
-        stmt = (
-            select(PublishLog.material_id, PublishLog.account_id)
+
+        # 1) 每个 (素材, 账号) 最近一次成功发布的 item_id
+        latest_stmt = (
+            select(
+                PublishLog.material_id,
+                PublishLog.account_id,
+                func.max(PublishLog.item_id).label("item_id"),
+            )
             .where(
                 PublishLog.material_id.in_(material_ids),
                 PublishLog.status == 'success',
+                PublishLog.item_id.isnot(None),
+                PublishLog.item_id != '',
+            )
+            .group_by(PublishLog.material_id, PublishLog.account_id)
+        )
+        latest_rows = (await self.session.execute(latest_stmt)).all()
+        if not latest_rows:
+            return {}
+
+        # 2) 这些 item_id 里，哪些仍在本地商品表、且未被标记下架
+        item_ids = [r.item_id for r in latest_rows]
+        alive_stmt = (
+            select(XYCatalogItem.item_id)
+            .where(
+                XYCatalogItem.item_id.in_(item_ids),
+                XYCatalogItem.off_shelf_seen_at.is_(None),
             )
             .distinct()
         )
-        rows = (await self.session.execute(stmt)).all()
+        alive_ids = {row[0] for row in (await self.session.execute(alive_stmt)).all()}
+
         result: dict[int, list[str]] = {}
-        for mid, acc in rows:
-            if mid is not None:
-                result.setdefault(mid, []).append(acc)
+        for row in latest_rows:
+            if row.material_id is None:
+                continue
+            if row.item_id in alive_ids:
+                result.setdefault(row.material_id, []).append(row.account_id)
         return result
 
 
