@@ -43,6 +43,9 @@ from . import (
     product_publish,
     publish_addresses,
     personal_addresses,
+    order_fallback_account,
+    collect_fallback_account,
+    confirm_receipt_messages,
     listing_monitor_category,
     listing_monitor,
     external_cookie,
@@ -157,5 +160,11 @@ api_router.include_router(chat_customer_order.router, tags=["在线聊天(新)�
 # 版本检测（公开接口，无需登录即可查询版本信息）
 api_router.include_router(version.router, tags=["版本检测"])  # 已定义prefix="/version"
 
+
+# 兜底下单/采集账号（按分类的用户级配置，供定时任务 5 层回退使用）
+api_router.include_router(order_fallback_account.router, tags=["兜底下单账号"])  # 已定义prefix="/product-monitor/order-fallback-accounts"
+api_router.include_router(collect_fallback_account.router, tags=["兜底采集账号"])  # 已定义prefix="/product-monitor/collect-fallback-accounts"
+# 确认收货消息（账号级自动回复配置）
+api_router.include_router(confirm_receipt_messages.router, prefix="/confirm-receipt-messages", tags=["确认收货消息"])
 
 __all__ = ["api_router"]
