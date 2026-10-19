@@ -37,7 +37,9 @@ export const getItemsPaginated = async (
   page: number = 1,
   pageSize: number = 20,
   cookieId?: string,
-  filters?: ItemFilterParams
+  filters?: ItemFilterParams,
+  sortBy?: string | null,
+  sortOrder?: 'asc' | 'desc' | null
 ): Promise<{
   success: boolean
   data: Item[]
@@ -69,6 +71,11 @@ export const getItemsPaginated = async (
     }
   }
   
+  if (sortBy) {
+    params.append('sort_by', sortBy)
+    params.append('sort_order', sortOrder || 'desc')
+  }
+
   const result = await get<{
     success: boolean
     data: Item[]

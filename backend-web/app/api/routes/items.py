@@ -105,6 +105,8 @@ async def list_items_paginated(
     is_polished: bool | None = Query(default=None, description="是否擦亮筛选"),
     is_multi_spec: bool | None = Query(default=None, description="多规格筛选"),
     multi_quantity_delivery: bool | None = Query(default=None, description="多数量发货筛选"),
+    sort_by: str | None = Query(default=None, description="排序字段：browse/want/collect/sold"),
+    sort_order: str | None = Query(default=None, description="排序方向：asc/desc"),
     current_user: User = Depends(deps.get_current_active_user),
     item_service: ItemService = Depends(deps.get_item_service),
 ):
@@ -117,6 +119,9 @@ async def list_items_paginated(
     - is_polished: 是否擦亮（true/false）
     - is_multi_spec: 多规格（true/false）
     - multi_quantity_delivery: 多数量发货（true/false）
+    - sort_by: 排序字段（browse=浏览/want=想要/collect=收藏/sold=售出），
+      不传则按创建时间倒序；无统计数据的商品始终排在最后
+    - sort_order: asc/desc，默认 desc
     """
     owner_id, _ = resolve_owner_scope(current_user)
     items, total = await item_service.list_items_paginated(
@@ -128,6 +133,8 @@ async def list_items_paginated(
         is_polished=is_polished,
         is_multi_spec=is_multi_spec,
         multi_quantity_delivery=multi_quantity_delivery,
+        sort_by=sort_by,
+        sort_order=sort_order,
     )
     
     return {

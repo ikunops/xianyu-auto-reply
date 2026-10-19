@@ -59,6 +59,22 @@ export function Items() {
     return defaultItemColumns
   })
   const [itemColumnSettingsOpen, setItemColumnSettingsOpen] = useState(false)
+  // 统计列排序（浏览/想要/收藏）：点击列头切换 降序→升序→取消
+  const [itemSort, setItemSort] = useState<{ by: string | null; order: 'asc' | 'desc' }>({ by: null, order: 'desc' })
+  const toggleItemSort = (by: string) => {
+    setItemSort(prev => {
+      if (prev.by !== by) {
+        loadItems(1, pagination.pageSize, filters, searchKeyword, by, 'desc')
+        return { by, order: 'desc' }
+      }
+      if (prev.order === 'desc') {
+        loadItems(1, pagination.pageSize, filters, searchKeyword, by, 'asc')
+        return { by, order: 'asc' }
+      }
+      loadItems(1, pagination.pageSize, filters, searchKeyword, null, 'desc')
+      return { by: null, order: 'desc' }
+    })
+  }
   const showItemCol = (key: ItemColumnKey) => itemColumns.find(c => c.key === key)?.visible ?? false
   const toggleItemColumn = (key: ItemColumnKey) => {
     setItemColumns(prev => {
@@ -207,6 +223,8 @@ export function Items() {
     pageSize: number = pagination.pageSize,
     currentFilters: ItemFilterParams = filters,
     currentKeyword: string = searchKeyword,
+    sortBy: string | null = itemSort.by,
+    sortOrder: 'asc' | 'desc' = itemSort.order,
   ) => {
     if (!_hasHydrated || !isAuthenticated || !token) {
       return
@@ -214,10 +232,14 @@ export function Items() {
     try {
       setItemsLoading(true)
       const trimmedKeyword = currentKeyword.trim()
-      const result = await getItemsPaginated(page, pageSize, selectedAccount || undefined, {
-        ...currentFilters,
-        keyword: trimmedKeyword || null,
-      })
+      const result = await getItemsPaginated(
+        page,
+        pageSize,
+        selectedAccount || undefined,
+        { ...currentFilters, keyword: trimmedKeyword || null },
+        sortBy,
+        sortBy ? sortOrder : null,
+      )
       if (result.success) {
         setItems(result.data || [])
         setPagination({
@@ -1416,13 +1438,46 @@ export function Items() {
                   <th className="min-w-[70px]">价格</th>
                 )}
 {showItemCol('browse') && (
-                  <th className="min-w-[64px] text-center">浏览</th>
+                  <th className="min-w-[64px] text-center">
+                    <button
+                      onClick={() => toggleItemSort('browse')}
+                      className="inline-flex items-center gap-0.5 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
+                      title="点击按浏览量排序（降序→升序→取消）"
+                    >
+                      浏览
+                      <span className="text-[10px] leading-none">
+                        {itemSort.by === 'browse' ? (itemSort.order === 'desc' ? '▼' : '▲') : '⇅'}
+                      </span>
+                    </button>
+                  </th>
                 )}
 {showItemCol('want') && (
-                  <th className="min-w-[64px] text-center">想要</th>
+                  <th className="min-w-[64px] text-center">
+                    <button
+                      onClick={() => toggleItemSort('want')}
+                      className="inline-flex items-center gap-0.5 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
+                      title="点击按想要数排序（降序→升序→取消）"
+                    >
+                      想要
+                      <span className="text-[10px] leading-none">
+                        {itemSort.by === 'want' ? (itemSort.order === 'desc' ? '▼' : '▲') : '⇅'}
+                      </span>
+                    </button>
+                  </th>
                 )}
 {showItemCol('collect') && (
-                  <th className="min-w-[64px] text-center">收藏</th>
+                  <th className="min-w-[64px] text-center">
+                    <button
+                      onClick={() => toggleItemSort('collect')}
+                      className="inline-flex items-center gap-0.5 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
+                      title="点击按收藏数排序（降序→升序→取消）"
+                    >
+                      收藏
+                      <span className="text-[10px] leading-none">
+                        {itemSort.by === 'collect' ? (itemSort.order === 'desc' ? '▼' : '▲') : '⇅'}
+                      </span>
+                    </button>
+                  </th>
                 )}
 {showItemCol('polished') && (
                   <th className="min-w-[90px] text-center">是否擦亮</th>

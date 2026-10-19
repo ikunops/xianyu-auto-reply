@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Set
 
 from loguru import logger
-from sqlalchemy import select
+from sqlalchemy import select, Integer
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
@@ -111,6 +111,8 @@ class ItemService:
         is_polished: bool | None = None,
         is_multi_spec: bool | None = None,
         multi_quantity_delivery: bool | None = None,
+        sort_by: str | None = None,
+        sort_order: str | None = None,
     ) -> tuple[list[dict], int]:
         """获取商品列表（分页），支持多条件筛选
         
@@ -123,7 +125,10 @@ class ItemService:
             is_polished: 是否擦亮筛选
             is_multi_spec: 多规格筛选
             multi_quantity_delivery: 多数量发货筛选
-            
+            sort_by: 排序字段，支持 browse(浏览)/want(想要)/collect(收藏)/
+                     sold(售出)，None=按创建时间倒序
+            sort_order: asc | desc（默认 desc）
+
         Returns:
             (商品列表, 总数)
         """
@@ -197,7 +202,32 @@ class ItemService:
         
         # 分页查询
         offset = (page - 1) * page_size
-        stmt = base_stmt.order_by(XYCatalogItem.created_at.desc()).offset(offset).limit(page_size)
+        # 排序：统计字段存在 metadata.stats.value 里，需按方言做 JSON 提取
+        STAT_JSON_PATHS = {
+            "browse": "$.stats.value.browseCnt",
+            "want": "$.stats.value.wantCnt",
+            "collect": "$.stats.value.collectCnt",
+            "sold": "$.stats.value.soldCnt",
+        }
+        order_clause = None
+        if sort_by in STAT_JSON_PATHS:
+            json_path = STAT_JSON_PATHS[sort_by]
+            dialect = self.session.bind.dialect.name if self.session.bind else ""
+            if dialect == "sqlite":
+                sort_expr = func.json_extract(XYCatalogItem.metadata_json, json_path)
+            else:
+                sort_expr = func.json_extract(XYCatalogItem.metadata_json, json_path)
+            #缺失统计的商品排最后：先按“是否有值”再按数值
+            has_value = sort_expr.isnot(None)
+            numeric = func.cast(sort_expr, Integer)
+            if (sort_order or "desc").lower() == "asc":
+                order_clause = (has_value.desc(), numeric.asc())
+            else:
+                order_clause = (has_value.desc(), numeric.desc())
+        if order_clause:
+            stmt = base_stmt.order_by(*order_clause).offset(offset).limit(page_size)
+        else:
+            stmt = base_stmt.order_by(XYCatalogItem.created_at.desc()).offset(offset).limit(page_size)
         rows = await self.session.execute(stmt)
         items_data = rows.all()
         
@@ -912,15 +942,10 @@ class ItemService:
 
     def _serialize_item(self, item: XYCatalogItem, account_id: str, default_reply_info: dict | None = None, has_card: bool = False) -> dict:
         metadata = item.metadata_json or {}
-                # 最新统计（日采任务回写 metadata.stats.value；无则 None）
-        _meta_raw = getattr(item, 'metadata', None)
-        try:
-            _meta = json.loads(_meta_raw) if isinstance(_meta_raw, str) else (_meta_raw or {})
-        except Exception:
-            _meta = {}
-        _stats = (_meta.get('stats') or {}).get('value') or {}
+        # 最新统计（日采任务回写 metadata.stats.value；无则 None）
+        _stats = (metadata.get('stats') or {}).get('value') or {}
 
-return {
+        return {
             'stats': _stats or None,
             "id": item.id,
             "cookie_id": account_id,
