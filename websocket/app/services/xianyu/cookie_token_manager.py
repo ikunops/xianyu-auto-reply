@@ -794,14 +794,25 @@ class CookieTokenManager:
                 # 清缓存后重试 token 刷新（此时风控已解除，会直接成功）。
                 if getattr(self, '_refetch_token_ok', False):
                     logger.info(f"【{self.cookie_id}】滑块流程中检测到 token 已可用，直接采用，跳过滑块验证")
+                    # 关键修复：重取 token 成功不等于滑块通过
+                    # 原实现走"滑块成功"路径返回 cookies，上层据此判定验证成功并立即重试 token；
+                    # 但若风控未真正解除，会形成「滑块超时→重取 token→判定成功→刷新又触发滑块」死循环，
+                    # 且每次都算成功，冷却计数永远为 0。这里改为：
+                    #   1) 合并新 token/cookies，直接返回成功（让上层用新 token，不再重试滑块）
+                    #   2) 该路径不计入失败（因为接口确实返回了可用 token）
                     try:
                         if getattr(self, '_refetch_new_cookies', None):
                             self.cookies.update(self._refetch_new_cookies)
                             self.cookies_str = '; '.join([f"{k}={v}" for k, v in self.cookies.items()])
                             await self.update_config_cookies()
                             logger.info(f"【{self.cookie_id}】已合并重取 token 时下发的刷新 cookie")
+                        if getattr(self, '_refetch_new_token', None):
+                            self.current_token = self._refetch_new_token
+                            self.last_token_refresh_time = time.time()
+                            await self._set_cached_token(self._refetch_new_token, self.device_id)
+                            logger.info(f"【{self.cookie_id}】已采用重取到的 token，跳过滑块并直接缓存")
                     except Exception as merge_e:
-                        logger.warning(f"【{self.cookie_id}】合并重取 cookie 失败（可忽略）: {self._safe_str(merge_e)}")
+                        logger.warning(f"【{self.cookie_id}】合并重取 cookie/token 失败: {self._safe_str(merge_e)}")
 
                     captcha_duration = time.time() - captcha_start_time
                     if log_id:
@@ -1121,6 +1132,20 @@ class CookieTokenManager:
             # 检查滑块验证重试次数
             if captcha_retry_count >= self.max_captcha_verification_count:
                 logger.error(f"【{self.cookie_id}】滑块验证重试次数已达上限 ({self.max_captcha_verification_count})，停止重试")
+                # 记录失败并触发冷却（重试上限分支）
+                # 关键：原实现只设状态不记账，导致 captcha_fail_count 恒为 0、
+                # 冷却永不触发，形成「刷新→滑块→超时→再刷新」的死循环。
+                try:
+                    _n = _record_cooldown_failure(self.cookie_id)
+                    await _persistent_cooldown_on_failure(self.cookie_id, window_fails=_n)
+                    _left = await _cooldown_remaining(self.cookie_id)
+                    if _left > 0:
+                        logger.warning(
+                            f"【{self.cookie_id}】10 分钟内失败 {_n} 次（重试上限），"
+                            f"进入冷却 {_left/60:.1f} 分钟"
+                        )
+                except Exception as _cd_e:
+                    logger.warning(f"【{self.cookie_id}】冷却记账异常: {_cd_e}")
                 await self.send_token_refresh_notification(
                     f"滑块验证重试次数已达上限，请手动处理",
                     "captcha_max_retries_exceeded"
