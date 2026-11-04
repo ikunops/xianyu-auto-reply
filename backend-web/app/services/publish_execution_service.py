@@ -385,6 +385,19 @@ class PublishExecutorService:
                                     )
                             except Exception as stock_exc:  # noqa: BLE001
                                 logger.warning(f"批量发布补设库存异常，不影响发布结果: {stock_exc}")
+                            # 单条发布成功即刻同步首页商品：单条间隔很长时保证商品管理即时可见，
+                            # 整批结束后的账号级全量同步仍保留作为兜底
+                            try:
+                                _quick = await ItemService(self.session).fetch_all_items_from_account(
+                                    account, page_size=20, max_pages=1, mark_off_shelf=False,
+                                )
+                                if _quick.get("success"):
+                                    logger.info(
+                                        f"批量发布单条后同步 account={account_id} item={result.get('item_id')}: "
+                                        f"共{_quick.get('total_count')}件 入库{_quick.get('saved_count')}件"
+                                    )
+                            except Exception as quick_sync_exc:  # noqa: BLE001
+                                logger.warning(f"批量发布单条后同步异常，不影响发布结果: {quick_sync_exc}")
                         else:
                             failed_count += 1
                             await log_svc.update_log(
