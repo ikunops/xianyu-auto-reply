@@ -5,7 +5,7 @@
 #   停止：docker compose -f docker-compose.lite-run.yml -p xianyu-lite down
 services:
   backend-web:
-    image: xianyu-auto-reply-backend-web:latest
+    image: xianyu-backend-web-slim:v1
     container_name: lite-backend-web
     restart: unless-stopped
     working_dir: /app
