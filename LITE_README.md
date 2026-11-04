@@ -14,7 +14,7 @@
 - 数据库：`./data/xianyu.db`（SQLite，唯一数据存储）
 - 分布式锁/平台日：同库 `app_locks` / `app_kv` 表（Redis 已去除，对外 API 不变）
 - 静态资源：`./static/course-images/`（素材主图、目录截图）
-- compose：`docker-compose.lite-run.yml` + `docker-compose.override.yml`（DB_BACKEND=sqlite）
+- compose：`docker-compose.lite-run.yml`（唯一 compose，自包含 DB_BACKEND=sqlite）
 
 ## 与完整版的差异（已删除的模块）
 
