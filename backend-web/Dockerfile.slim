@@ -1,0 +1,70 @@
+# Backend-Web 瘦身构建（多阶段 + 去掉生产未使用的 headless shell）
+#
+# 与生产镜像 xianyu-auto-reply-backend-web:latest 的行为约定：
+#   - playwright 钉在 1.63.0（pyproject 未钉版本，不钉会漂到新大版本）
+#   - 保留完整 Chromium：发布器 executable_path 实际指向 chrome-linux/chrome
+#   - --no-shell 去掉 chromium_headless_shell（261MB，生产从不使用）
+#   - 多阶段：gcc 只进 builder，运行时镜像不带（约 -180MB）
+#
+# 构建（仓库根目录执行，不影响运行中的容器）：
+#   docker build -f backend-web/Dockerfile.slim -t xianyu-backend-web-slim:v1 .
+# 切换：docker-compose.lite-run.yml 里 backend-web 的 image 改成新 tag 后
+#       docker compose -f docker-compose.lite-run.yml -p xianyu-lite up -d backend-web
+
+# ===== 阶段一：编译依赖（gcc 只在这里存在）=====
+FROM python:3.11-slim AS builder
+
+ENV PLAYWRIGHT_DOWNLOAD_HOST=https://npmmirror.com/mirrors/playwright/
+RUN sed -i 's|deb.debian.org|mirrors.aliyun.com|g' /etc/apt/sources.list.d/debian.sources 2>/dev/null || \
+    sed -i 's|deb.debian.org|mirrors.aliyun.com|g' /etc/apt/sources.list 2>/dev/null || true
+RUN pip config set global.index-url https://pypi.tuna.tsinghua.edu.cn/simple
+
+RUN apt-get update && apt-get install -y --no-install-recommends gcc \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+
+COPY backend-web/pyproject.toml /tmp/pyproject.toml
+RUN python -c "\
+import tomllib; \
+deps = tomllib.load(open('/tmp/pyproject.toml','rb')).get('project',{}).get('dependencies',[]); \
+open('/tmp/requirements.txt','w').write('\n'.join(deps))" && \
+    sed -i 's/^playwright$/playwright==1.63.0/' /tmp/requirements.txt && \
+    pip install --no-cache-dir -r /tmp/requirements.txt
+
+# ===== 阶段二：运行时（无 gcc、无 pip 缓存、无 headless shell）=====
+FROM python:3.11-slim
+
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+ENV PLAYWRIGHT_DOWNLOAD_HOST=https://npmmirror.com/mirrors/playwright/
+RUN sed -i 's|deb.debian.org|mirrors.aliyun.com|g' /etc/apt/sources.list.d/debian.sources 2>/dev/null || \
+    sed -i 's|deb.debian.org|mirrors.aliyun.com|g' /etc/apt/sources.list 2>/dev/null || true
+
+WORKDIR /app
+
+# 运行时系统依赖：curl（healthcheck）+ 字体；chromium 运行库由 install-deps 装
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl ca-certificates fonts-dejavu-core fonts-liberation \
+    && update-ca-certificates && rm -rf /var/lib/apt/lists/*
+
+COPY --from=builder /opt/venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+
+COPY common /app/common
+COPY backend-web /app/backend-web
+
+# chromium 运行库 + 完整 Chromium（--no-shell：不带生产用不到的 headless shell）
+RUN apt-get update && \
+    /opt/venv/bin/python -m playwright install-deps chromium && \
+    /opt/venv/bin/python -m playwright install --no-shell chromium && \
+    rm -rf /var/lib/apt/lists/*
+
+RUN mkdir -p /app/backend-web/logs /app/static/uploads
+
+EXPOSE 8089
+ENV PYTHONUNBUFFERED=1
+ENV PYTHONPATH=/app
+ENV TZ=Asia/Shanghai
+
+CMD ["python", "backend-web/main.py"]
