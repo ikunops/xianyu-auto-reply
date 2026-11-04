@@ -309,6 +309,15 @@
     @apply transition-colors duration-150;
   }
 
+  /* 账号列表等宽表：收紧单元格内边距，避免横向溢出 */
+  .table-compact th {
+    @apply px-2.5;
+  }
+
+  .table-compact td {
+    @apply px-2.5;
+  }
+
   .table-ios tbody tr:hover {
     @apply bg-blue-50/50 dark:bg-blue-900/20;
   }

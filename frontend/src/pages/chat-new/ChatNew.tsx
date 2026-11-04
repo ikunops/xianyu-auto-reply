@@ -83,6 +83,8 @@ export function ChatNew() {
   // 发送图片：隐藏的文件选择框引用
   const imageInputRef = useRef<HTMLInputElement>(null)
   const [pendingImage, setPendingImage] = useState<{ file: File; previewUrl: string } | null>(null)
+  // 右侧工作区折叠开关：默认收起，给聊天窗口留足宽度
+  const [toolsOpen, setToolsOpen] = useState(false)
   const pendingImageRef = useRef<{ file: File; previewUrl: string } | null>(null)
 
   // 当前客户订单与快捷短语
@@ -1138,7 +1140,7 @@ export function ChatNew() {
       </div>
 
       {/* 中间：会话列表 */}
-      <div className={`${mobileTab === 'convs' ? 'flex' : 'hidden'} md:flex w-full md:w-72 flex-shrink-0 bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 flex-col min-h-0`}>
+      <div className={`${mobileTab === 'convs' ? 'flex' : 'hidden'} md:flex w-full md:w-60 flex-shrink-0 bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 flex-col min-h-0`}>
         <div className="p-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
           <span className="font-medium text-sm text-gray-700 dark:text-gray-300">会话列表</span>
           {activeAccountId && (
@@ -1239,7 +1241,7 @@ export function ChatNew() {
       </div>
 
       {/* 右侧：聊天记录 */}
-      <div className={`${mobileTab === 'chat' ? 'flex' : 'hidden'} md:flex flex-1 min-w-0 min-h-0 bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 flex-col`}>
+      <div className={`${mobileTab === 'chat' ? 'flex' : 'hidden'} md:flex flex-1 min-w-[420px] min-h-0 bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 flex-col`}>
         {/* 聊天头部 */}
         <div className="p-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -1250,12 +1252,26 @@ export function ChatNew() {
               : '聊天记录'}
           </span>
           </div>
-          {activeCid && (
-            <button onClick={handleBlacklistCustomer} disabled={blacklisting} className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded border border-red-200 text-red-500 hover:bg-red-50 disabled:opacity-40" title={isOfficiallyBlocked ? '解除闲鱼官方黑名单' : '加入闲鱼官方黑名单'}>
-              {blacklisting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Ban className="w-3.5 h-3.5" />}
-              {isOfficiallyBlocked ? '解除黑名单' : '加入黑名单'}
+          <div className="flex items-center gap-1.5">
+            {activeCid && (
+              <button onClick={handleBlacklistCustomer} disabled={blacklisting} className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded border border-red-200 text-red-500 hover:bg-red-50 disabled:opacity-40" title={isOfficiallyBlocked ? '解除闲鱼官方黑名单' : '加入闲鱼官方黑名单'}>
+                {blacklisting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Ban className="w-3.5 h-3.5" />}
+                {isOfficiallyBlocked ? '解除黑名单' : '加入黑名单'}
+              </button>
+            )}
+            {/* 右侧工作区（客户订单/快捷短语）开关，默认收起以给聊天窗口留宽度 */}
+            <button
+              onClick={() => setToolsOpen(v => !v)}
+              className={`hidden md:inline-flex items-center gap-1 px-2 py-1 text-xs rounded border transition-colors ${
+                toolsOpen
+                  ? 'border-blue-300 text-blue-600 bg-blue-50 dark:bg-blue-900/30 dark:text-blue-300'
+                  : 'border-gray-300 text-gray-500 hover:bg-gray-50 dark:border-gray-600 dark:text-gray-400'
+              }`}
+              title={toolsOpen ? '收起客户订单面板' : '展开客户订单面板'}
+            >
+              {toolsOpen ? '收起订单' : '客户订单'}
             </button>
-          )}
+          </div>
         </div>
         {/* 消息区域 */}
         <div ref={msgContainerRef} className="flex-1 overflow-y-auto p-4 space-y-3">
@@ -1429,7 +1445,7 @@ export function ChatNew() {
       </div>
       {/* 图片预览弹窗 */}
       {/* 右侧工作区：客户订单 + 快捷短语 */}
-      <div className={`${mobileTab === 'tools' ? 'flex' : 'hidden'} md:flex w-full md:w-80 flex-shrink-0 min-h-0 flex-col gap-3 overflow-y-auto md:overflow-visible`}>
+      <div className={`${mobileTab === 'tools' ? 'flex' : 'hidden'} ${toolsOpen ? 'md:flex' : 'md:hidden'} w-full md:w-72 flex-shrink-0 min-h-0 flex-col gap-3 overflow-y-auto md:overflow-visible`}>
         <CustomerOrdersPanel
           activeCid={activeCid}
           orders={customerOrders}

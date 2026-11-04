@@ -34,6 +34,7 @@ class AccountService:
             XYAccount.id,
             XYAccount.account_id,
             XYAccount.remark,
+            XYAccount.display_name,
             XYAccount.status,
             XYAccount.show_browser,
         ).order_by(XYAccount.account_id)
@@ -45,6 +46,7 @@ class AccountService:
                 "pk": row.id,
                 "id": row.account_id,
                 "remark": row.remark or "",
+                "display_name": row.display_name or "",
                 "enabled": (row.status or "active").strip().lower() not in {"inactive", "disabled", "suspended", "deleted"},
                 "show_browser": bool(row.show_browser),
             }

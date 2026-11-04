@@ -263,11 +263,41 @@ class XianyuPublisher:
 
             page_text = await self.page.evaluate("() => document.body.innerText")
 
-            if "登录后可以" in page_text or ("立即登录" in page_text and "扫码登录" not in page_text):
-                logger.error("Cookie已失效，页面内容包含未登录提示")
-                raise Exception("Cookie已失效，页面显示未登录状态")
+            # 登录态检测（2026-10-23 修复）：
+            # 旧条件 `"立即登录" in text and "扫码登录" not in text` 会被登录弹窗自带的
+            # 「扫码登录」四个字绕过，未登录也判为正常，后续点击全部撞在弹窗上超时。
+            # 改为：二维码弹窗可见 / 出现「立即登录」/ 缺少发布表单，任一命中即判失效。
+            qr_visible = False
+            try:
+                qr_visible = bool(await self.page.evaluate("""() => {
+                  const m = document.querySelector('.ant-modal-wrap, [class*="qr-modal"]');
+                  if (!m) return false;
+                  const cs = getComputedStyle(m);
+                  if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') return false;
+                  const r = m.getBoundingClientRect();
+                  if (r.width < 40 || r.height < 40) return false;
+                  const t = (m.innerText || '');
+                  // 登录二维码弹窗特征：出现扫码/登录字样
+                  return /扫码|二维码|登录/.test(t) || t.trim() === '';
+                }"""))
+            except Exception:
+                qr_visible = False
 
-            if "添加首图" not in page_text and "宝贝图片" not in page_text:
+            has_form = ("添加首图" in page_text) or ("宝贝图片" in page_text)
+            not_logged_in = (
+                qr_visible
+                or "登录后可以" in page_text
+                or "立即登录" in page_text
+            )
+
+            if not_logged_in and not has_form:
+                logger.error(
+                    f"Cookie已失效：qr_modal={qr_visible}, "
+                    f"has_form={has_form}, text={page_text[:120]!r}"
+                )
+                raise Exception("Cookie已失效，页面未登录（需要重新扫码）")
+
+            if not has_form:
                 logger.info("⏳ 等待React渲染发布页面...")
                 await asyncio.sleep(5)
                 page_text = await self.page.evaluate("() => document.body.innerText")

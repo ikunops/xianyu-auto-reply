@@ -14,6 +14,7 @@ export const getAccountDetails = async (): Promise<AccountDetail[]> => {
     id: string
     enabled: boolean
     remark?: string
+    display_name?: string | null
     show_browser?: boolean
   }
   const data = await get<BackendAccountOption[]>(`${COOKIE_PREFIX}/options`)
@@ -24,6 +25,7 @@ export const getAccountDetails = async (): Promise<AccountDetail[]> => {
     enabled: item.enabled,
     auto_confirm: false,
     note: item.remark,
+    display_name: item.display_name || '',
     show_browser: item.show_browser,
     use_ai_reply: false,
     use_default_reply: false,
@@ -63,6 +65,7 @@ export const getAccountDetailsPaginated = async (
     value: string
     enabled: boolean
     online?: boolean
+    display_name?: string | null
     captcha_cooldown_until?: string | null
     captcha_fail_count?: number
     auto_confirm: boolean
@@ -160,6 +163,7 @@ export const getAccountDetailsPaginated = async (
         ? item.delivery_disabled_excluded_item_ids
         : [],
       note: item.remark,
+      display_name: item.display_name || '',
       pause_duration: item.pause_duration,
       message_expire_time: item.message_expire_time,
       reply_delay_seconds: item.reply_delay_seconds,

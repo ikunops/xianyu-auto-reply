@@ -244,6 +244,7 @@ export const publishBatch = (params: {
   material_ids: number[]
   batch_size?: number
   rest_seconds?: number
+  item_interval_seconds?: number
 }): Promise<PublishBatchResponse> => post(`${PREFIX}/publish/batch`, params)
 
 /** 查询批量发布任务状态 */

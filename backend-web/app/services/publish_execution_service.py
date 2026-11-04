@@ -235,10 +235,14 @@ class PublishExecutorService:
         batch_id: str = None,
         batch_size: int = 0,
         rest_seconds: int = 0,
+        item_interval_seconds: int = 0,
     ) -> Dict[str, Any]:
         """批量发布（多账号×多商品，每账号复用同一浏览器实例）
 
-        batch_size>0 时每发完 N 条休息 rest_seconds 秒再继续（降低短时间密集上架的量）。
+        item_interval_seconds>0 时，每条发布完成后都等待该秒数（按条生效）。
+        batch_size>0 时每发完 N 条额外休息 rest_seconds 秒。
+        注意：rest_seconds 只在“发满一批”时触发，商品数不足一批时不会生效，
+        需要逐条控制节奏请用 item_interval_seconds。
         """
         if not batch_id:
             batch_id = str(uuid.uuid4())
@@ -390,7 +394,13 @@ class PublishExecutorService:
                             )
 
                         if idx < len(materials) - 1:
-                            await asyncio.sleep(3)
+                            per_item_wait = max(3, int(item_interval_seconds or 0))
+                            if per_item_wait > 3:
+                                logger.info(
+                                    f"批量发布: 单条间隔等待 {per_item_wait}s "
+                                    f"（已发 {idx + 1}/{len(materials)}）"
+                                )
+                            await asyncio.sleep(per_item_wait)
                         if idx in rest_after and rest_seconds > 0:
                             logger.info(
                                 f"批量发布: 已发 {idx + 1}/{len(materials)} 条，批间冷却 {rest_seconds}s"

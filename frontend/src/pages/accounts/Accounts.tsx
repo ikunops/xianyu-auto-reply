@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { Plus, RefreshCw, QrCode, Key, Edit2, Trash2, Power, PowerOff, X, Loader2, Clock, CheckCircle, MessageSquare, Bot, Globe, Timer, ScanFace, ChevronLeft, ChevronRight, ChevronDown, ImagePlus, Filter, Repeat, MoreHorizontal, PackageCheck, Star, ShieldCheck, Flower2, Eye, EyeOff, Ban, Download, Upload, Send, AlertCircle } from 'lucide-react'
+import { Plus, RefreshCw, QrCode, Key, Edit2, Trash2, Power, PowerOff, X, Loader2, Clock, CheckCircle, MessageSquare, Bot, Globe, Timer, ScanFace, ChevronLeft, ChevronRight, ChevronDown, ImagePlus, Filter, Repeat, MoreHorizontal, PackageCheck, Star, ShieldCheck, Flower2, Eye, EyeOff, Ban, Download, Upload, Send, AlertCircle, Settings } from 'lucide-react'
 import { getAccountDetailsPaginated, deleteAccount, updateAccountCookie, updateAccountStatus, updateAccountsStatusBatch, closeAccountsNoticeBatch, clearTokenCacheBatch, updateAccountRemark, addAccount, generateQRLogin, checkQRLoginStatus, passwordLogin, checkPasswordLoginStatus, cancelPasswordLogin, updateAccountAutoConfirm, updateAccountPauseDuration, updateAccountMessageExpireTime, updateAccountReplyDelay, updateAccountLoginInfo, updateAccountScheduledRedelivery, updateAccountScheduledRate, updateAccountAutoPolish, updateAccountConfirmBeforeSend, updateAccountSendBeforeConfirm, updateAccountAutoRedFlower, updateAccountAiReplyBlockOrderedUsers, getAIReplySettings, updateAIReplySettings, testAIConnection, fetchAIModels, AI_PROVIDER_OPTIONS, AI_PROVIDER_DEFAULT_BASE_URLS, getProxyConfig, updateProxyConfig, getFaceVerificationScreenshot, deleteFaceVerificationScreenshot, getConfirmReceiptMessage, updateConfirmReceiptMessage, uploadConfirmReceiptImage, exportAccountsExcel, importAccountsExcel, type AIProviderType, type AIModelOption, type ProxyConfig, type FaceVerificationScreenshot, type AccountFilterParams, probeAccountToken, resetCaptchaCooldown } from '@/api/accounts'
 import { getDefaultReply, updateDefaultReply, uploadDefaultReplyImage } from '@/api/keywords'
 import { getAutoRateConfig, updateAutoRateConfig } from '@/api/autoRate'
@@ -21,6 +21,48 @@ interface AccountWithKeywordCount extends AccountDetail {
   keywordCount?: number
   aiEnabled?: boolean
 }
+
+// ==================== 列显示配置 ====================
+type AccountColumnKey =
+  | 'account_id' | 'owner' | 'keyword' | 'filter' | 'today_reply'
+  | 'status' | 'online' | 'password' | 'switches' | 'pause' | 'created'
+
+interface AccountColumnConfig {
+  key: AccountColumnKey
+  label: string
+  visible: boolean
+  fixed?: boolean
+}
+
+const defaultAccountColumns: AccountColumnConfig[] = [
+  { key: 'account_id', label: '账号标识', visible: true, fixed: true },
+  { key: 'owner', label: '所属用户', visible: true },
+  { key: 'keyword', label: '关键词', visible: true },
+  { key: 'filter', label: '过滤词', visible: true },
+  { key: 'today_reply', label: '今日回复', visible: true },
+  { key: 'status', label: '状态', visible: true },
+  { key: 'online', label: '在线状态', visible: true },
+  { key: 'password', label: '配置密码', visible: false },
+  { key: 'switches', label: '功能开关', visible: true, fixed: true },
+  { key: 'pause', label: '暂停时间', visible: false },
+  { key: 'created', label: '创建时间', visible: false },
+]
+
+// 账号标识展示模式：
+//   id_note    = 账号ID（备注）    —— 原样式
+//   nick_note  = 昵称（备注）
+//   nick       = 仅昵称
+//   id         = 仅账号ID
+//   note       = 仅备注
+type AccountIdentityMode = 'id_note' | 'nick_note' | 'nick' | 'id' | 'note'
+
+const ACCOUNT_IDENTITY_OPTIONS: { value: AccountIdentityMode; label: string; sample: string }[] = [
+  { value: 'id_note', label: '账号ID（备注）', sample: '2215600676819（主号）' },
+  { value: 'nick_note', label: '昵称（备注）', sample: '达瓦里希（主号）' },
+  { value: 'nick', label: '仅昵称', sample: '达瓦里希' },
+  { value: 'id', label: '仅账号ID', sample: '2215600676819' },
+  { value: 'note', label: '仅备注', sample: '主号' },
+]
 
 interface AccountPagination {
   page: number
@@ -100,6 +142,67 @@ export function Accounts() {
     owner_username: null,
   })
   const [showFilters, setShowFilters] = useState(false)
+
+  // 列显示配置（localStorage 持久化）
+  const [accountColumns, setAccountColumns] = useState<AccountColumnConfig[]>(() => {
+    try {
+      const parsed = JSON.parse(localStorage.getItem('account-columns-config') || '[]')
+      if (Array.isArray(parsed) && parsed.length === defaultAccountColumns.length) {
+        return parsed
+      }
+    } catch { /* ignore */ }
+    return defaultAccountColumns
+  })
+  const [accountColumnSettingsOpen, setAccountColumnSettingsOpen] = useState(false)
+
+  // 账号标识展示模式（与列配置分开存，切换即生效）
+  const [identityMode, setIdentityMode] = useState<AccountIdentityMode>(() => {
+    try {
+      const v = localStorage.getItem('account-identity-mode') as AccountIdentityMode | null
+      if (v && ACCOUNT_IDENTITY_OPTIONS.some(o => o.value === v)) return v
+    } catch { /* ignore */ }
+    return 'id_note'
+  })
+
+  const showAccountCol = (key: AccountColumnKey) =>
+    accountColumns.find(c => c.key === key)?.visible ?? false
+
+  const toggleAccountColumn = (key: AccountColumnKey) => {
+    setAccountColumns(prev => {
+      const next = prev.map(c => (c.key === key ? { ...c, visible: !c.visible } : c))
+      localStorage.setItem('account-columns-config', JSON.stringify(next))
+      return next
+    })
+  }
+
+  const resetAccountColumns = () => {
+    setAccountColumns(defaultAccountColumns)
+    localStorage.setItem('account-columns-config', JSON.stringify(defaultAccountColumns))
+    addToast({ type: 'success', message: '已恢复默认列设置' })
+  }
+
+  const changeIdentityMode = (mode: AccountIdentityMode) => {
+    setIdentityMode(mode)
+    try { localStorage.setItem('account-identity-mode', mode) } catch { /* ignore */ }
+  }
+
+  // 账号标识的主行文本
+  const renderIdentityPrimary = (account: AccountWithKeywordCount): string => {
+    const id = String(account.id ?? '')
+    const nick = (account.display_name || '').trim()
+    // 前端映射把 remark 存成了 note
+    const note = ((account as { note?: string }).note || '').trim()
+    const nickOrId = nick || id
+    switch (identityMode) {
+      case 'nick_note': return note ? `${nickOrId}（${note}）` : nickOrId
+      case 'nick':      return nickOrId
+      case 'id':        return id
+      case 'note':      return note || nickOrId
+      case 'id_note':
+      default:          return note ? `${id}（${note}）` : id
+    }
+  }
+
   // 「禁用原因」筛选输入框的本地草稿：输入过程不触发接口，回车/失焦/点击查询按钮时提交
   const [disableReasonInput, setDisableReasonInput] = useState('')
   // 「账号ID」筛选输入框的本地草稿：输入过程不触发接口，回车/失焦/点击查询按钮时提交
@@ -2068,6 +2171,14 @@ export function Accounts() {
               导入
             </button>
             <button
+              onClick={() => setAccountColumnSettingsOpen(true)}
+              className="btn-ios-secondary btn-sm"
+              title="列显示设置"
+            >
+              <Settings className="w-4 h-4" />
+              列设置
+            </button>
+            <button
               onClick={() => setShowFilters(!showFilters)}
               className={`btn-ios-secondary btn-sm flex items-center gap-1 ${hasActiveFilters ? 'text-blue-600 border-blue-300' : ''}`}
             >
@@ -2289,7 +2400,7 @@ export function Accounts() {
               <RefreshCw className="w-6 h-6 animate-spin text-blue-500" />
             </div>
           ) : (
-            <table className="table-ios" style={{ minWidth: 'max-content' }}>
+            <table className="table-ios table-compact" style={{ tableLayout: 'fixed', width: '100%' }}>
               <thead className="sticky top-0 bg-white dark:bg-slate-800 z-10">
                 <tr>
                   <th className="w-10">
@@ -2301,23 +2412,27 @@ export function Accounts() {
                       className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 disabled:cursor-not-allowed"
                     />
                   </th>
-                  <th className="whitespace-nowrap min-w-[180px]">账号ID</th>
-                  {isAdmin && <th className="whitespace-nowrap min-w-[120px]">所属用户</th>}
-                  <th className="whitespace-nowrap min-w-[80px]">关键词</th>
-                  <th className="whitespace-nowrap min-w-[80px]">过滤词</th>
-                  <th className="whitespace-nowrap min-w-[80px]">今日回复</th>
-                  <th className="whitespace-nowrap min-w-[120px]">状态</th>
-                  <th className="whitespace-nowrap min-w-[90px]">在线状态</th>
-                  <th className="whitespace-nowrap min-w-[90px]">配置密码</th>
-                  <th className="whitespace-nowrap min-w-[340px]">功能开关</th>
-                  <th className="whitespace-nowrap min-w-[90px]">暂停时间</th>
-                  <th className="whitespace-nowrap min-w-[160px] sticky right-0 bg-slate-50 dark:bg-slate-800 z-20">操作</th>
+                  <th className="whitespace-nowrap w-[190px]">账号标识</th>
+                  {isAdmin && showAccountCol('owner') && <th className="whitespace-nowrap w-[82px]">所属用户</th>}
+                  {showAccountCol('keyword') && <th className="whitespace-nowrap w-[76px]">关键词</th>}
+                  {showAccountCol('filter') && <th className="whitespace-nowrap w-[76px]">过滤词</th>}
+                  {showAccountCol('today_reply') && <th className="whitespace-nowrap w-[80px]">今日回复</th>}
+                  {showAccountCol('status') && <th className="whitespace-nowrap w-[72px]">状态</th>}
+                  {showAccountCol('online') && <th className="whitespace-nowrap w-[86px]">在线状态</th>}
+                  {showAccountCol('password') && <th className="whitespace-nowrap w-[80px]">配置密码</th>}
+                  {showAccountCol('switches') && <th className="whitespace-nowrap w-[236px]">功能开关</th>}
+                  {showAccountCol('pause') && <th className="whitespace-nowrap w-[86px]">暂停时间</th>}
+                  {showAccountCol('created') && <th className="whitespace-nowrap w-[150px]">创建时间</th>}
+                  <th className="w-full" aria-hidden="true"></th>
+                  <th className="whitespace-nowrap w-[200px] sticky right-0 bg-slate-50 dark:bg-slate-800 z-20">操作</th>
                 </tr>
               </thead>
               <tbody>
                 {accounts.length === 0 ? (
                   <tr>
-                    <td colSpan={isAdmin ? 12 : 11}>
+                    <td colSpan={
+                      3 + accountColumns.filter(c => c.visible && (c.key !== 'owner' || isAdmin)).length
+                    }>
                       <div className="empty-state py-8">
                         <p className="text-slate-500 dark:text-slate-400">暂无账号，请添加新账号</p>
                       </div>
@@ -2334,14 +2449,20 @@ export function Accounts() {
                         className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
                       />
                     </td>
-                    <td className="font-medium text-blue-600 dark:text-blue-400">
-                      {account.note ? `${account.id} (${account.note})` : account.id}
+                    <td>
+                      <span
+                        className="font-medium text-blue-600 dark:text-blue-400 whitespace-nowrap"
+                        title={renderIdentityPrimary(account)}
+                      >
+                        {renderIdentityPrimary(account)}
+                      </span>
                     </td>
-                    {isAdmin && (
+                    {isAdmin && showAccountCol('owner') && (
                       <td className="text-sm text-slate-600 dark:text-slate-400 whitespace-nowrap">
                         {account.owner_username || '-'}
                       </td>
                     )}
+                    {showAccountCol('keyword') && (
                     <td>
                       <span className="inline-flex items-center gap-1.5 text-sm">
                         <MessageSquare className="w-3.5 h-3.5 text-blue-500" />
@@ -2349,6 +2470,8 @@ export function Accounts() {
                         <span className="text-slate-400">个</span>
                       </span>
                     </td>
+                    )}
+                    {showAccountCol('filter') && (
                     <td>
                       <span className="inline-flex items-center gap-1.5 text-sm">
                         <Filter className="w-3.5 h-3.5 text-orange-500" />
@@ -2356,6 +2479,8 @@ export function Accounts() {
                         <span className="text-slate-400">个</span>
                       </span>
                     </td>
+                    )}
+                    {showAccountCol('today_reply') && (
                     <td>
                       <span className="inline-flex items-center gap-1.5 text-sm">
                         <MessageSquare className="w-3.5 h-3.5 text-emerald-500" />
@@ -2363,6 +2488,8 @@ export function Accounts() {
                         <span className="text-slate-400">条</span>
                       </span>
                     </td>
+                    )}
+                    {showAccountCol('status') && (
                     <td>
                       <div className="flex flex-col gap-0.5">
                         <span className={`inline-flex items-center gap-1.5 ${account.enabled !== false ? 'text-green-600' : 'text-gray-400'}`}>
@@ -2379,6 +2506,8 @@ export function Accounts() {
                         )}
                       </div>
                     </td>
+                    )}
+                    {showAccountCol('online') && (
                     <td>
                       <span className={`inline-flex items-center gap-1.5 text-xs font-medium px-2 py-1 rounded ${
                         account.online
@@ -2397,6 +2526,8 @@ export function Accounts() {
                         </span>
                       )}
                     </td>
+                    )}
+                    {showAccountCol('password') && (
                     <td>
                       <span className={`inline-flex items-center gap-1.5 text-xs font-medium px-2 py-1 rounded ${
                         (account.username && account.login_password)
@@ -2407,13 +2538,15 @@ export function Accounts() {
                         {(account.username && account.login_password) ? '已配置' : '未配置'}
                       </span>
                     </td>
+                    )}
                     {/* 功能开关组：7 个开关合并为紧凑图标组，点击切换，hover 查看说明 */}
+                    {showAccountCol('switches') && (
                     <td>
-                      <div className="flex items-center gap-1 [&>button]:shrink-0">
+                      <div className="flex items-center gap-0.5 [&>button]:shrink-0">
                         {/* AI回复 */}
                         <button
                           onClick={() => handleToggleAI(account)}
-                          className={`inline-flex items-center justify-center w-7 h-7 rounded transition-colors ${
+                          className={`inline-flex items-center justify-center w-6 h-6 rounded transition-colors ${
                             account.aiEnabled
                               ? 'bg-purple-100 text-purple-700 hover:bg-purple-200 dark:bg-purple-900/30 dark:text-purple-300 dark:hover:bg-purple-900/50'
                               : 'bg-slate-100 text-slate-400 hover:bg-slate-200 dark:bg-slate-700 dark:text-slate-500 dark:hover:bg-slate-600'
@@ -2425,7 +2558,7 @@ export function Accounts() {
                         {/* 定时补发货 */}
                         <button
                           onClick={() => handleToggleScheduledRedelivery(account)}
-                          className={`inline-flex items-center justify-center w-7 h-7 rounded transition-colors ${
+                          className={`inline-flex items-center justify-center w-6 h-6 rounded transition-colors ${
                             account.scheduled_redelivery
                               ? 'bg-teal-100 text-teal-700 hover:bg-teal-200 dark:bg-teal-900/30 dark:text-teal-300 dark:hover:bg-teal-900/50'
                               : 'bg-slate-100 text-slate-400 hover:bg-slate-200 dark:bg-slate-700 dark:text-slate-500 dark:hover:bg-slate-600'
@@ -2437,7 +2570,7 @@ export function Accounts() {
                         {/* 定时补评价 */}
                         <button
                           onClick={() => handleToggleScheduledRate(account)}
-                          className={`inline-flex items-center justify-center w-7 h-7 rounded transition-colors ${
+                          className={`inline-flex items-center justify-center w-6 h-6 rounded transition-colors ${
                             account.scheduled_rate
                               ? 'bg-amber-100 text-amber-700 hover:bg-amber-200 dark:bg-amber-900/30 dark:text-amber-300 dark:hover:bg-amber-900/50'
                               : 'bg-slate-100 text-slate-400 hover:bg-slate-200 dark:bg-slate-700 dark:text-slate-500 dark:hover:bg-slate-600'
@@ -2449,7 +2582,7 @@ export function Accounts() {
                         {/* 商品擦亮 */}
                         <button
                           onClick={() => handleToggleAutoPolish(account)}
-                          className={`inline-flex items-center justify-center w-7 h-7 rounded transition-colors ${
+                          className={`inline-flex items-center justify-center w-6 h-6 rounded transition-colors ${
                             account.auto_polish
                               ? 'bg-fuchsia-100 text-fuchsia-700 hover:bg-fuchsia-200 dark:bg-fuchsia-900/30 dark:text-fuchsia-300 dark:hover:bg-fuchsia-900/50'
                               : 'bg-slate-100 text-slate-400 hover:bg-slate-200 dark:bg-slate-700 dark:text-slate-500 dark:hover:bg-slate-600'
@@ -2461,7 +2594,7 @@ export function Accounts() {
                         {/* 自动确认发货 */}
                         <button
                           onClick={() => handleToggleAutoConfirm(account)}
-                          className={`inline-flex items-center justify-center w-7 h-7 rounded transition-colors ${
+                          className={`inline-flex items-center justify-center w-6 h-6 rounded transition-colors ${
                             account.auto_confirm
                               ? 'bg-green-100 text-green-700 hover:bg-green-200 dark:bg-green-900/30 dark:text-green-300 dark:hover:bg-green-900/50'
                               : 'bg-slate-100 text-slate-400 hover:bg-slate-200 dark:bg-slate-700 dark:text-slate-500 dark:hover:bg-slate-600'
@@ -2473,7 +2606,7 @@ export function Accounts() {
                         {/* 发货成功再发卡券 */}
                         <button
                           onClick={() => handleToggleConfirmBeforeSend(account)}
-                          className={`inline-flex items-center justify-center w-7 h-7 rounded transition-colors ${
+                          className={`inline-flex items-center justify-center w-6 h-6 rounded transition-colors ${
                             account.confirm_before_send
                               ? 'bg-cyan-100 text-cyan-700 hover:bg-cyan-200 dark:bg-cyan-900/30 dark:text-cyan-300 dark:hover:bg-cyan-900/50'
                               : 'bg-slate-100 text-slate-400 hover:bg-slate-200 dark:bg-slate-700 dark:text-slate-500 dark:hover:bg-slate-600'
@@ -2485,7 +2618,7 @@ export function Accounts() {
                         {/* 卡券发送成功再确认发货 */}
                         <button
                           onClick={() => handleToggleSendBeforeConfirm(account)}
-                          className={`inline-flex items-center justify-center w-7 h-7 rounded transition-colors ${
+                          className={`inline-flex items-center justify-center w-6 h-6 rounded transition-colors ${
                             account.send_before_confirm
                               ? 'bg-amber-100 text-amber-700 hover:bg-amber-200 dark:bg-amber-900/30 dark:text-amber-300 dark:hover:bg-amber-900/50'
                               : 'bg-slate-100 text-slate-400 hover:bg-slate-200 dark:bg-slate-700 dark:text-slate-500 dark:hover:bg-slate-600'
@@ -2497,7 +2630,7 @@ export function Accounts() {
                         {/* 自动求小红花 */}
                         <button
                           onClick={() => handleToggleAutoRedFlower(account)}
-                          className={`inline-flex items-center justify-center w-7 h-7 rounded transition-colors ${
+                          className={`inline-flex items-center justify-center w-6 h-6 rounded transition-colors ${
                             account.auto_red_flower
                               ? 'bg-pink-100 text-pink-700 hover:bg-pink-200 dark:bg-pink-900/30 dark:text-pink-300 dark:hover:bg-pink-900/50'
                               : 'bg-slate-100 text-slate-400 hover:bg-slate-200 dark:bg-slate-700 dark:text-slate-500 dark:hover:bg-slate-600'
@@ -2509,7 +2642,7 @@ export function Accounts() {
                         {/* 已下单用户禁止AI回复 */}
                         <button
                           onClick={() => handleToggleAiReplyBlockOrderedUsers(account)}
-                          className={`inline-flex items-center justify-center w-7 h-7 rounded transition-colors ${
+                          className={`inline-flex items-center justify-center w-6 h-6 rounded transition-colors ${
                             account.ai_reply_block_ordered_users
                               ? 'bg-red-100 text-red-700 hover:bg-red-200 dark:bg-red-900/30 dark:text-red-300 dark:hover:bg-red-900/50'
                               : 'bg-slate-100 text-slate-400 hover:bg-slate-200 dark:bg-slate-700 dark:text-slate-500 dark:hover:bg-slate-600'
@@ -2520,59 +2653,62 @@ export function Accounts() {
                         </button>
                       </div>
                     </td>
+                    )}
+                    {showAccountCol('pause') && (
                     <td>
-                      <span className="text-slate-600 dark:text-slate-300 text-sm">
+                      <span className="text-slate-600 dark:text-slate-300 text-sm whitespace-nowrap">
                         <Clock className="w-3.5 h-3.5 inline mr-1" />
                         {account.pause_duration || 0} 分钟
                       </span>
                     </td>
+                    )}
+                    {showAccountCol('created') && (
+                    <td className="text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                      {account.created_at ? new Date(account.created_at).toLocaleString('zh-CN') : '-'}
+                    </td>
+                    )}
+                    <td aria-hidden="true"></td>
                     <td className="sticky right-0 bg-white dark:bg-slate-800 z-[5] shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.1)]">
-                      <div className="flex items-center gap-1">
+                      <div className="flex items-center gap-0.5">
                         {/* 常用操作按钮 */}
                         <button
                           onClick={() => handleToggleEnabled(account)}
-                          className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
+                          className="inline-flex items-center justify-center w-7 h-7 rounded hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
                           title={account.enabled !== false ? '禁用' : '启用'}
                         >
-                          {account.enabled !== false ? (
-                            <><PowerOff className="w-3.5 h-3.5 text-amber-500" /><span className="text-amber-600 dark:text-amber-400">禁用</span></>
-                          ) : (
-                            <><Power className="w-3.5 h-3.5 text-green-500" /><span className="text-green-600 dark:text-green-400">启用</span></>
-                          )}
+                          {account.enabled !== false
+                            ? <PowerOff className="w-3.5 h-3.5 text-amber-500" />
+                            : <Power className="w-3.5 h-3.5 text-green-500" />}
                         </button>
                         <button
                           onClick={() => handleProbeToken(account)}
-                          className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
+                          className="inline-flex items-center justify-center w-7 h-7 rounded hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
                           title="单次轻量请求验证 Token 与风控状态（不解滑块、不重试）"
                         >
                           <ShieldCheck className="w-3.5 h-3.5 text-blue-500" />
-                          <span className="text-blue-600 dark:text-blue-400">验证Token</span>
                         </button>
                         {account.captcha_cooldown_until && new Date(account.captcha_cooldown_until).getTime() > Date.now() && (
                           <button
                             onClick={() => handleResetCaptchaCooldown(account)}
-                            className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
+                            className="inline-flex items-center justify-center w-7 h-7 rounded hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
                             title="解除滑块冷却（清零失败计数）"
                           >
                             <RefreshCw className="w-3.5 h-3.5 text-amber-500" />
-                            <span className="text-amber-600 dark:text-amber-400">解除冷却</span>
                           </button>
                         )}
                         <button
                           onClick={() => openEditModal(account)}
-                          className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
+                          className="inline-flex items-center justify-center w-7 h-7 rounded hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
                           title="编辑"
                         >
                           <Edit2 className="w-3.5 h-3.5 text-blue-500" />
-                          <span className="text-blue-600 dark:text-blue-400">编辑</span>
                         </button>
                         <button
                           onClick={() => setDeleteAccountConfirm({ open: true, id: account.id })}
-                          className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded hover:bg-red-50 dark:hover:bg-red-900/30 transition-colors"
+                          className="inline-flex items-center justify-center w-7 h-7 rounded hover:bg-red-50 dark:hover:bg-red-900/30 transition-colors"
                           title="删除"
                         >
                           <Trash2 className="w-3.5 h-3.5 text-red-500" />
-                          <span className="text-red-600 dark:text-red-400">删除</span>
                         </button>
                         {/* 更多操作下拉菜单 */}
                         <div className="relative group">
@@ -2601,11 +2737,10 @@ export function Accounts() {
                                 setMoreMenuAccountId(account.id)
                               }
                             }}
-                            className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
+                            className="inline-flex items-center justify-center w-7 h-7 rounded hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
                             title="更多操作"
                           >
                             <MoreHorizontal className="w-4 h-4 text-slate-500" />
-                            <span className="text-slate-600 dark:text-slate-400">更多</span>
                           </button>
                         </div>
                       </div>
@@ -2751,6 +2886,95 @@ export function Accounts() {
           </div>
         )}
       </div>
+
+      {/* 账号列表：列显示设置 */}
+      {accountColumnSettingsOpen && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50" onClick={() => setAccountColumnSettingsOpen(false)}>
+          <div className="bg-white dark:bg-slate-800 rounded-xl shadow-xl w-full max-w-md mx-4" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3 className="modal-title">列显示设置</h3>
+              <button onClick={() => setAccountColumnSettingsOpen(false)} className="modal-close">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="modal-body max-h-[65vh] overflow-y-auto">
+              {/* 账号标识展示方式 */}
+              <div className="mb-5">
+                <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-2">
+                  账号标识显示方式
+                </div>
+                <div className="space-y-1.5">
+                  {ACCOUNT_IDENTITY_OPTIONS.map(opt => (
+                    <label
+                      key={opt.value}
+                      className={`flex items-center justify-between gap-3 p-2.5 rounded-lg border transition-colors cursor-pointer ${
+                        identityMode === opt.value
+                          ? 'border-blue-300 bg-blue-50 dark:border-blue-700 dark:bg-blue-900/25'
+                          : 'border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700/40'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <input
+                          type="radio"
+                          name="account-identity-mode"
+                          checked={identityMode === opt.value}
+                          onChange={() => changeIdentityMode(opt.value)}
+                          className="w-3.5 h-3.5 text-blue-600 focus:ring-2 focus:ring-blue-500"
+                        />
+                        <span className="text-sm shrink-0">{opt.label}</span>
+                      </div>
+                      <span className="text-[11px] text-slate-400 truncate">{opt.sample}</span>
+                    </label>
+                  ))}
+                </div>
+                <p className="mt-2 text-[11px] text-slate-400">
+                  账号ID 与 昵称 只能选一种作为主标识，备注可搭配显示。
+                </p>
+              </div>
+
+              <div className="border-t border-gray-200 dark:border-gray-700 pt-4">
+                <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-2">
+                  显示哪些列
+                </div>
+                <div className="space-y-2">
+                  {accountColumns.map(col => (
+                    <label
+                      key={col.key}
+                      className={`flex items-center justify-between p-2.5 rounded-lg border transition-colors cursor-pointer ${
+                        col.visible
+                          ? 'border-blue-200 bg-blue-50 dark:border-blue-800 dark:bg-blue-900/20'
+                          : 'border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700/50'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3">
+                        <input
+                          type="checkbox"
+                          checked={col.visible}
+                          onChange={() => !col.fixed && toggleAccountColumn(col.key)}
+                          disabled={col.fixed}
+                          className="w-4 h-4 text-blue-600 rounded focus:ring-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed"
+                        />
+                        <span className={`text-sm ${col.fixed ? 'font-medium' : ''}`}>
+                          {col.label}
+                          {col.fixed && <span className="ml-2 text-xs text-gray-400">(固定)</span>}
+                        </span>
+                      </div>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            </div>
+            <div className="modal-footer flex justify-between">
+              <button onClick={resetAccountColumns} className="btn-ios-secondary">
+                恢复默认
+              </button>
+              <button onClick={() => setAccountColumnSettingsOpen(false)} className="btn-ios-primary">
+                确定
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* 扫码登录弹窗 */}
       {activeModal === 'qrcode' && (

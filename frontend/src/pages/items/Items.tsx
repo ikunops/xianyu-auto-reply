@@ -186,18 +186,11 @@ export function Items() {
   // const hasSearchEffectInitializedRef = useRef(false)  // 已改为手动查询，不再需要
   const skipNextSearchEffectRef = useRef(false)
 
-  // 切换账号时读取该账号最近一次同步的「在售快照」
+  // 切换账号时清空「在售快照」。
+  // 快照只在本次会话内、刚同步完的瞬间生效；跨会话持久化会把后来新上架的商品误判成已下架，
+  // 长期状态一律以服务端 off_shelf_seen_at 为准。
   useEffect(() => {
-    if (!selectedAccount) {
-      setLiveSnapshot(null)
-      return
-    }
-    try {
-      const raw = localStorage.getItem(`xy_live_snapshot:${selectedAccount}`)
-      setLiveSnapshot(raw ? JSON.parse(raw) : null)
-    } catch {
-      setLiveSnapshot(null)
-    }
+    setLiveSnapshot(null)
   }, [selectedAccount])
 
   // 已下架判定：优先用服务端持久化的「上次全量同步未见」字段（所有账号视图共用），
@@ -209,12 +202,13 @@ export function Items() {
   }
 
   const saveLiveSnapshot = (cookieId: string, ids: string[]) => {
-    const snap = { at: new Date().toLocaleString(), ids }
-    setLiveSnapshot(snap)
+    // 仅存在内存里：本次会话刚同步完的即时状态，刷新后以服务端字段为准
+    setLiveSnapshot({ at: new Date().toLocaleString(), ids })
     try {
-      localStorage.setItem(`xy_live_snapshot:${cookieId}`, JSON.stringify(snap))
+      // 清掉历史遗留的持久化快照，避免旧数据继续干扰
+      localStorage.removeItem(`xy_live_snapshot:${cookieId}`)
     } catch {
-      // 本地存储不可用时只在本次会话生效
+      // 忽略
     }
   }
 
@@ -496,56 +490,94 @@ export function Items() {
 
   // ==================== 批量下架 ====================
 
-  // 打开批量下架确认框（账号下拉复用顶部「筛选账号」，必须选具体账号）
+  // 打开批量下架确认框：不再要求先在顶部筛选账号。
+  // 选中商品会按归属账号自动分组，每个账号用自己的 Cookie 下架自己的商品。
   const openBatchOffline = () => {
     if (selectedIds.size === 0) {
       addToast({ type: 'warning', message: '请先选择要下架的商品' })
       return
     }
-    if (!selectedAccount) {
-      addToast({ type: 'warning', message: '请先在顶部「筛选账号」选择具体账号后再下架' })
-      return
-    }
     setBatchOfflineConfirm(true)
   }
 
-  // 执行批量下架（调用闲鱼接口，使用所选账号的Cookie）
+  // 把选中商品按归属账号分组：{ cookie_id: [item_id, ...] }
+  const groupSelectedByAccount = () => {
+    const groups: Record<string, string[]> = {}
+    items
+      .filter((it) => selectedIds.has(it.id))
+      .forEach((it) => {
+        const acc = String(it.cookie_id || '')
+        if (!acc || !it.item_id) return
+        if (!groups[acc]) groups[acc] = []
+        groups[acc].push(String(it.item_id))
+      })
+    return groups
+  }
+
+  // 执行批量下架：按归属账号分组，逐个账号下架自己的商品
   const handleBatchOffline = async () => {
-    const itemIds = items
-      .filter((item) => selectedIds.has(item.id))
-      .map((item) => item.item_id)
-    if (itemIds.length === 0) {
+    const groups = groupSelectedByAccount()
+    const accountCount = Object.keys(groups).length
+    if (accountCount === 0) {
       addToast({ type: 'warning', message: '未找到选中的商品' })
       setBatchOfflineConfirm(false)
       return
     }
     setOfflining(true)
     try {
-      const result = await batchOfflineItems(selectedAccount, itemIds)
-      const data = result.data as
-        | { results?: { item_id: string; success: boolean }[]; fail_count?: number }
-        | undefined
-      const failCount = data?.fail_count ?? 0
-      if (result.success) {
-        if (failCount > 0) {
-          // 部分成功：用 warning 提示，并列出失败的商品ID（最多展示5个）
-          const failedIds = (data?.results || []).filter((r) => !r.success).map((r) => r.item_id)
-          const preview = failedIds.slice(0, 5).join('、')
-          const suffix = failedIds.length > 5 ? ` 等 ${failedIds.length} 个` : ''
-          addToast({
-            type: 'warning',
-            message: `${result.message || '下架完成'}${preview ? `；失败商品：${preview}${suffix}` : ''}`,
+      let totalSuc = 0
+      let totalFail = 0
+      const failedIds: string[] = []
+      const errorMsgs: string[] = []
+
+      for (const [cookieId, itemIds] of Object.entries(groups)) {
+        try {
+          const result = await batchOfflineItems(cookieId, itemIds)
+          const data = result.data as
+            | { results?: { item_id: string; success: boolean }[]; fail_count?: number }
+            | undefined
+          totalSuc += data?.results?.filter((r) => r.success).length ?? 0
+          totalFail += data?.fail_count ?? 0
+          ;(data?.results || []).forEach((r) => {
+            if (!r.success) failedIds.push(r.item_id)
           })
-        } else {
-          addToast({ type: 'success', message: result.message || '下架成功' })
+          if (!result.success) {
+            errorMsgs.push(`${cookieId}: ${result.message || '下架失败'}`)
+          }
+        } catch (e) {
+          errorMsgs.push(`${cookieId}: 请求异常`)
+          totalFail += itemIds.length
         }
-        setSelectedIds(new Set())
-        setBatchOfflineConfirm(false)
-        loadItems()
-      } else {
-        setBatchOfflineConfirm(false)
-        addToast({ type: 'error', message: result.message || '下架失败' })
       }
+
+      if (totalSuc === 0) {
+        addToast({
+          type: 'error',
+          message: errorMsgs.length ? errorMsgs.join('；') : '下架失败',
+        })
+      } else if (totalFail > 0 || errorMsgs.length) {
+        const preview = failedIds.slice(0, 5).join('、')
+        const suffix = failedIds.length > 5 ? ` 等 ${failedIds.length} 个` : ''
+        addToast({
+          type: 'warning',
+          message:
+            `已下架 ${totalSuc} 个商品` +
+            (accountCount > 1 ? `（跨 ${accountCount} 个账号）` : '') +
+            (preview ? `；失败：${preview}${suffix}` : '') +
+            (errorMsgs.length ? `；${errorMsgs.join('；')}` : ''),
+        })
+      } else {
+        addToast({
+          type: 'success',
+          message:
+            `已下架 ${totalSuc} 个商品` +
+            (accountCount > 1 ? `（跨 ${accountCount} 个账号）` : ''),
+        })
+      }
+
+      setSelectedIds(new Set())
+      setBatchOfflineConfirm(false)
+      loadItems()
     } catch {
       setBatchOfflineConfirm(false)
       addToast({ type: 'error', message: '批量下架失败' })
@@ -2694,7 +2726,9 @@ export function Items() {
       <ConfirmModal
         isOpen={batchOfflineConfirm}
         title="批量下架确认"
-        message={`确定要用账号「${selectedAccount}」下架选中的 ${selectedIds.size} 个商品吗？下架后商品将从在卖中移除（可在卖家后台重新上架）。`}
+        message={`确定要下架选中的 ${selectedIds.size} 个商品吗？将按商品归属账号分别调用闲鱼下架接口（当前选中商品分属 ${
+          Object.keys(groupSelectedByAccount()).length
+        } 个账号）。下架后商品将从在卖中移除，可在卖家后台重新上架。`}
         confirmText="下架"
         cancelText="取消"
         type="warning"

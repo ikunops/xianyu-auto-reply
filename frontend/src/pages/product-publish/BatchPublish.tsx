@@ -173,6 +173,7 @@ export function BatchPublish() {
         material_ids: Array.from(selectedMaterials),
         batch_size: batchSize,
         rest_seconds: batchSize > 0 ? restSeconds : 0,
+        item_interval_seconds: itemIntervalSeconds,
       })
       if (res.success) {
         addToast({ type: 'success', message: res.message || '批量发布任务已提交' })
@@ -252,6 +253,8 @@ export function BatchPublish() {
   const total = selectedAccounts.size * selectedMaterials.size
   const [batchSize, setBatchSize] = useState(20)
   const [restSeconds, setRestSeconds] = useState(300)
+  // 单条间隔：每条发布完成后等待的秒数，按条生效（不受是否凑满一批影响）
+  const [itemIntervalSeconds, setItemIntervalSeconds] = useState(60)
   const STAGES: { key: string; label: string }[] = [
     { key: 'prepare', label: '打开发布页' },
     { key: 'content', label: '填内容' },
@@ -418,11 +421,32 @@ export function BatchPublish() {
           />
           <span>秒</span>
         </label>
+        <label className="flex items-center gap-1.5 text-sm text-slate-600 dark:text-slate-300">
+          单条间隔
+          <input
+            type="number"
+            min={0}
+            step={30}
+            className="input-ios !w-24 !py-1.5"
+            value={itemIntervalSeconds}
+            onChange={e => setItemIntervalSeconds(Math.max(0, Number(e.target.value) || 0))}
+            disabled={isDisabled}
+          />
+          <span>秒</span>
+        </label>
         <button className="btn-ios-primary min-w-48" disabled={isDisabled} onClick={handleSubmit}>
           {submitting
             ? <><Loader2 className="w-4 h-4 animate-spin" />提交中...</>
             : <><Play className="w-4 h-4" />开始批量发布（{total} 次）</>}
         </button>
+        <div className="basis-full text-center text-xs text-slate-400">
+          单条间隔：每条发完等待，按条生效；批间冷却：每发满 {batchSize > 0 ? batchSize : '—'} 条再额外等待。
+          {batchSize > 0 && selectedMaterials.size > 0 && selectedMaterials.size < batchSize && (
+            <span className="text-amber-500">
+              {' '}当前选 {selectedMaterials.size} 条，不足一批，批间冷却不会触发，请用「单条间隔」控制节奏。
+            </span>
+          )}
+        </div>
       </div>
 
       {/* 进度面板 */}

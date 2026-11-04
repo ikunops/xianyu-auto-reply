@@ -104,7 +104,8 @@ class BatchPublishRequest(BaseModel):
     account_ids: List[str] = Field(..., min_length=1, description="账号ID列表")
     material_ids: List[int] = Field(..., min_length=1, description="素材ID列表")
     batch_size: int = Field(0, ge=0, description="每批发布条数，0=不分批")
-    rest_seconds: int = Field(0, ge=0, description="批间冷却秒数")
+    rest_seconds: int = Field(0, ge=0, description="批间冷却秒数（每发满一批后休息）")
+    item_interval_seconds: int = Field(0, ge=0, description="单条间隔秒数（每条发布完成后等待，按条生效）")
 
 
 # ==================== 素材库接口 ====================
@@ -298,6 +299,7 @@ async def publish_batch(
         batch_id=batch_id,
         batch_size=req.batch_size,
         rest_seconds=req.rest_seconds,
+        item_interval_seconds=req.item_interval_seconds,
     )
 
     return ApiResponse(
@@ -648,6 +650,7 @@ async def _run_batch_publish_background(
     batch_id: str,
     batch_size: int = 0,
     rest_seconds: int = 0,
+    item_interval_seconds: int = 0,
 ) -> None:
     """后台异步执行批量发布任务"""
     from common.db.session import async_session_maker
@@ -665,6 +668,7 @@ async def _run_batch_publish_background(
                 batch_id=batch_id,
                 batch_size=batch_size,
                 rest_seconds=rest_seconds,
+                item_interval_seconds=item_interval_seconds,
             )
         except Exception as e:
             logger.error(f"批量发布后台任务异常: {e}\n{traceback.format_exc()}")

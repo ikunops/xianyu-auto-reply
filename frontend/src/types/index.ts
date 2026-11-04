@@ -82,6 +82,7 @@ export interface AccountDetail extends Account {
   filter_count?: number  // 消息过滤规则数量
   today_reply_count?: number
   owner_username?: string  // 账号所属用户名（管理员查看全量时展示）
+  display_name?: string | null  // 闲鱼昵称（完整，未脱敏）
   captcha_cooldown_until?: string | null  // 滑块冷却截止时间（非空且在将来 = 冷却中）
   captcha_fail_count?: number  // 滑块连续失败次数
 }

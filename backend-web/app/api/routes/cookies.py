@@ -211,6 +211,7 @@ async def list_cookie_details(
                     account.delivery_disabled_excluded_items
                 ),
                 remark=account.remark or "",
+                display_name=account.display_name or "",
                 pause_duration=account.pause_duration if account.pause_duration is not None else 10,
                 message_expire_time=account.message_expire_time if account.message_expire_time is not None else 3600,
                 reply_delay_seconds=account.reply_delay_seconds if account.reply_delay_seconds is not None else 0,
@@ -355,6 +356,7 @@ async def list_cookie_details_paginated(
                 account.delivery_disabled_excluded_items
             ),
             "remark": account.remark or "",
+            "display_name": account.display_name or "",
             "pause_duration": account.pause_duration if account.pause_duration is not None else 10,
             "message_expire_time": account.message_expire_time if account.message_expire_time is not None else 3600,
             "reply_delay_seconds": account.reply_delay_seconds if account.reply_delay_seconds is not None else 0,

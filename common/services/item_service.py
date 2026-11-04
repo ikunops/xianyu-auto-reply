@@ -352,16 +352,27 @@ class ItemService:
         全账号视图与单账号视图共用该字段；在售清单里出现的商品则清除标记。
         只在显式 mark_off_shelf=True 的全量同步后调用——增量/提前停止的同步列表不全，打了会误判。
         """
-        from sqlalchemy import bindparam, text
+        from datetime import datetime as _dt
+
+        from sqlalchemy import update as _update
 
         from common.db.session import async_session_maker
 
         try:
             fetched = []
+            abnormal: list[str] = []      # item_status != 0 的商品（已不可售）
             for it in (result.get("items") or []):
                 iid = str(it.get("item_id") or it.get("id") or "").strip()
-                if iid:
-                    fetched.append(iid)
+                if not iid:
+                    continue
+                fetched.append(iid)
+                # 闲鱼 item_status：0=在售，-1=已售出，-2=已下架，-9=审核中/被限制
+                try:
+                    st = int(it.get("item_status", 0) or 0)
+                except (TypeError, ValueError):
+                    st = 0
+                if st != 0:
+                    abnormal.append(iid)
             if not fetched:
                 logger.warning(
                     f"【{account.account_id}】本次同步未返回商品明细，跳过下架打标（防误判）"
@@ -369,22 +380,92 @@ class ItemService:
                 return
 
             async with async_session_maker() as session:
-                # 在售 → 清标
-                clear_stmt = text(
-                    "UPDATE xy_catalog_items SET off_shelf_seen_at = NULL "
-                    "WHERE account_id = :pk AND item_id IN :ids"
-                ).bindparams(bindparam("ids", expanding=True))
-                await session.execute(clear_stmt, {"pk": account.id, "ids": fetched})
-                # 未见 → 打标（保留最早一次时间）
-                mark_stmt = text(
-                    "UPDATE xy_catalog_items SET off_shelf_seen_at = NOW() "
-                    "WHERE account_id = :pk AND off_shelf_seen_at IS NULL AND item_id NOT IN :ids"
-                ).bindparams(bindparam("ids", expanding=True))
-                mark_res = await session.execute(mark_stmt, {"pk": account.id, "ids": fetched})
+                # 在售 → 清标（只清 item_status == 0 的，状态异常的下面会重新打标）
+                normal = [iid for iid in fetched if iid not in abnormal]
+                if normal:
+                    await session.execute(
+                        _update(XYCatalogItem)
+                        .where(
+                            XYCatalogItem.account_pk == account.id,
+                            XYCatalogItem.item_id.in_(normal),
+                        )
+                        .values(off_shelf_seen_at=None)
+                    )
+                # 未见 → 打标（保留最早一次时间，已是非空的不覆盖）
+                mark_res = await session.execute(
+                    _update(XYCatalogItem)
+                    .where(
+                        XYCatalogItem.account_pk == account.id,
+                        XYCatalogItem.off_shelf_seen_at.is_(None),
+                        XYCatalogItem.item_id.notin_(fetched),
+                    )
+                    .values(off_shelf_seen_at=_dt.now())
+                )
+                # 关键补充：本次同步虽返回了该商品，但 item_status != 0（-9 审核/限制、-1 已售、-2 已下架）
+                # 说明它在平台侧已不可售，同样要标「已下架」，否则列表显示在售会误导用户去重复下架
+                abnormal_marked = 0
+                if abnormal:
+                    ab_res = await session.execute(
+                        _update(XYCatalogItem)
+                        .where(
+                            XYCatalogItem.account_pk == account.id,
+                            XYCatalogItem.item_id.in_(abnormal),
+                            XYCatalogItem.off_shelf_seen_at.is_(None),
+                        )
+                        .values(off_shelf_seen_at=_dt.now())
+                    )
+                    abnormal_marked = ab_res.rowcount or 0
+
+                # 兜底：库里已落库的 metadata.detail.item_status != 0 也要打标。
+                # 商品被平台限制后通常不再出现在卖家在售列表，同步拿不到它，
+                # 只能靠上次保存的状态判断，否则永远显示在售。
+                try:
+                    from sqlalchemy import select as _select
+
+                    stale = (await session.execute(
+                        _select(XYCatalogItem.item_id, XYCatalogItem.metadata_json).where(
+                            XYCatalogItem.account_pk == account.id,
+                            XYCatalogItem.off_shelf_seen_at.is_(None),
+                        )
+                    )).all()
+                    stale_ids: list[str] = []
+                    for iid, md in stale:
+                        if not md:
+                            continue
+                        det = md.get("detail") if isinstance(md, dict) else None
+                        if isinstance(det, str):
+                            try:
+                                import json as _json
+                                det = _json.loads(det)
+                            except Exception:
+                                det = None
+                        if not isinstance(det, dict):
+                            continue
+                        try:
+                            st = int(det.get("item_status", 0) or 0)
+                        except (TypeError, ValueError):
+                            st = 0
+                        if st != 0:
+                            stale_ids.append(str(iid))
+                    if stale_ids:
+                        st_res = await session.execute(
+                            _update(XYCatalogItem)
+                            .where(
+                                XYCatalogItem.account_pk == account.id,
+                                XYCatalogItem.item_id.in_(stale_ids),
+                                XYCatalogItem.off_shelf_seen_at.is_(None),
+                            )
+                            .values(off_shelf_seen_at=_dt.now())
+                        )
+                        abnormal_marked += st_res.rowcount or 0
+                except Exception as _exc:  # noqa: BLE001
+                    logger.warning(f"【{account.account_id}】按历史状态补打标失败: {_exc}")
+
                 await session.commit()
             marked = mark_res.rowcount or 0
             logger.info(
-                f"【{account.account_id}】在售同步打标完成：本次未见 {marked} 件已标记 off_shelf_seen_at"
+                f"【{account.account_id}】在售同步打标完成："
+                f"本次未见 {marked} 件、状态异常 {abnormal_marked} 件已标记 off_shelf_seen_at"
             )
         except Exception as exc:  # noqa: BLE001
             logger.warning(f"【{account.account_id}】下架打标失败（不影响同步）: {exc}")
@@ -683,9 +764,18 @@ class ItemService:
             metadata_json = existing_item.metadata_json or {}
             if metadata_json.get("category") != category:
                 metadata_json["category"] = category
+                changed = True
+
+            # 刷新 detail 快照：item_status 等状态字段会随平台侧变化（0 在售 / -1 已售 / -2 下架 / -9 审核限制），
+            # 旧实现只在首次入库时写一次，导致后续判定一直用过期状态。
+            new_detail = json.dumps(item, ensure_ascii=False)
+            if metadata_json.get("detail") != new_detail:
+                metadata_json["detail"] = new_detail
+                changed = True
+
+            if changed:
                 existing_item.metadata_json = metadata_json
                 flag_modified(existing_item, "metadata_json")
-                changed = True
             return changed
 
         new_item = XYCatalogItem(

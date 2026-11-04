@@ -1,46 +1,56 @@
 # 个人版（lite）说明
 
-本目录是从 `/opt/xianyu-auto-reply` 复制的**个人精简版**，用于个人自用场景。
+从完整版精简出的**个人自用版**：SQLite 单库、无 MySQL/Redis、无分销/公告/激活码/返佣。
+
+## 当前架构
+
+| 服务 | 容器 | 端口 | 说明 |
+|------|------|------|------|
+| frontend | lite-frontend | **8778** -> 80 | nginx，挂载 frontend/dist |
+| backend-web | lite-backend-web | 18089 -> 8089 | 主 API |
+| websocket | lite-websocket | 18090 -> 8090 | 闲鱼长连接、消息、发货 |
+| scheduler | lite-scheduler | 8091（内部） | 定时任务 |
+
+- 数据库：`./data/xianyu.db`（SQLite，唯一数据存储）
+- 分布式锁/平台日：同库 `app_locks` / `app_kv` 表（Redis 已去除，对外 API 不变）
+- 静态资源：`./static/course-images/`（素材主图、目录截图）
+- compose：`docker-compose.lite-run.yml` + `docker-compose.override.yml`（DB_BACKEND=sqlite）
 
 ## 与完整版的差异（已删除的模块）
 
-- 公告系统（页面 + 后端路由 + 顶栏公告条）
-- 反馈系统
-- 激活码/授权（含 desktop launcher、打包脚本 scripts/、EXE 打包 bat）
-- 分销体系（/distribution 全部页面、资金流水/充值/结算/代理对接）
-- 通知渠道（notification-channels / message-notifications）
-- 共享扫码
-- 教程/免责声明/关于 静态页
-- 未使用的定时任务日志页（关闭通知、自动降价）
-- promotion/ 推广子应用
+公告系统、反馈、激活码/授权、launcher EXE 打包、分销体系、通知渠道、
+共享扫码、教程/免责声明静态页、关闭通知与自动降价日志页、promotion 返佣子系统。
 
-保留：仪表盘、数据分析、黑名单、默认回复、商品监控、AI 聊天、账号/商品/卡券/订单、
-素材与发布（含地址/日志）、关键词与消息过滤、采集、定时任务（擦亮/刷新/续登/备份）、个人设置。
+保留：仪表盘、数据分析、黑名单、自动回复、商品监控、AI 聊天、
+账号/商品/卡券/订单、素材与发布（地址/日志）、关键词与消息过滤、采集、
+定时任务（擦亮/日切换/统计日采/续登/备份）、个人设置、系统设置。
 
-## 启动方式（注意：不要和线上版同时跑）
+## 常用命令
 
-1. 本版代码连接的仍是同一套 MySQL/Redis（docker-compose 未改），
-   **不要与线上版同时启动**，否则定时任务会重复执行（擦亮/重发等会双跑）。
-2. 若要单独启动，请改端口与项目名，例如：
-   ```bash
-   cd /opt/xianyu-auto-reply-lite
-   FRONTEND_PORT=9001 BACKEND_PORT=18090 docker compose -p xianyu-lite up -d
-   ```
-   并在启动前停掉线上栈，或删除本 compose 中的 scheduler 服务以避免任务双跑。
-3. 数据库未做任何删改（空表保留，无副作用）。
+```bash
+# 启动/重启全部
+cd /opt/xianyu-auto-reply-lite && docker compose -f docker-compose.lite-run.yml up -d
 
-## 验证状态（2026-10-01）
+# 只重启后端（改了 Python 源码后，源码是挂载的，重启即生效）
+docker restart lite-backend-web
 
-- 前端：`npm run build` 通过（tsc + vite，零错误）
-- 后端：`python -c "import main"` 通过（无 ImportError，DB/Redis 连接正常）
+# 重新构建前端（宿主 node 版本不兼容，必须用容器构建）
+docker run --rm -v /opt/xianyu-auto-reply-lite/frontend:/app -w /app \
+  -e npm_config_registry=https://registry.npmmirror.com \
+  node:18-alpine sh -c 'npm run build'
 
+# 看日志
+docker logs lite-backend-web --since 10m
+docker logs lite-scheduler --since 10m
+```
 
-## 2026-10-02 更新：已切换 SQLite，无需 MySQL/Redis
+## 数据与备份
 
-- 数据库：`./data/xianyu.db`（已从线上 MySQL 迁移 18000+ 行，关键表行数一致）
-- Redis：已去除。分布式锁与平台日由同库 SQLite 表实现（`app_locks`/`app_kv`），
-  对外 API 不变，防重复发货锁已专项验证
-- 启动：`docker compose up -d backend-web websocket scheduler`
-  （docker-compose.override.yml 已配置 DB_BACKEND=sqlite 与数据卷；MySQL/Redis 服务可完全不启动）
-- 镜像：backend-web 镜像构建时需要 aiosqlite（已写入 pyproject.toml）
-- 验证状态：健康检查 200 且 database=connected；建表 46+3 张；锁争用/发货锁测试全过
+- 全部数据在 `./data/xianyu.db`（含 -shm/-wal 两个 WAL 文件），备份就拷这三个
+- 数据库备份定时任务（db_backup）会写 `backups/`
+- 不与完整版（/opt/xianyu-auto-reply）同时跑：共享闲鱼账号会导致定时任务双跑
+
+## 验证状态（2026-10-24）
+
+- 前端构建零错误；后端健康检查 200，database=connected
+- 自动发货、批量发布、擦亮、统计日采、售罄重发均在用

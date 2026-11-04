@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { motion } from 'framer-motion'
 import { ShoppingCart, RefreshCw, Search, Trash2, Eye, X, Send, Loader2, Settings, Filter, Ban, ExternalLink } from 'lucide-react'
 import { fetchXianyuOrders, getOrders, deleteOrder, batchDeleteOrders, getOrderDetail, manualDelivery, type OrderDetail, type OrderFilterParams } from '@/api/orders'
@@ -10,6 +10,59 @@ import { Select } from '@/components/common/Select'
 import { ConfirmModal } from '@/components/common/ConfirmModal'
 import { BlacklistLevelModal } from './BlacklistLevelModal'
 import type { Order, Account } from '@/types'
+
+// ==================== 账号标识展示模式 ====================
+// 与「账号管理」页共用 localStorage key，读取方式统一放在模块级，避免组件重渲染时序问题
+export type AccountIdentityMode = 'id_note' | 'nick_note' | 'nick' | 'id' | 'note'
+const IDENTITY_MODES: AccountIdentityMode[] = ['id_note', 'nick_note', 'nick', 'id', 'note']
+
+function readIdentityMode(): AccountIdentityMode {
+  try {
+    const v = localStorage.getItem('account-identity-mode') as AccountIdentityMode | null
+    if (v && IDENTITY_MODES.includes(v)) return v
+  } catch { /* ignore */ }
+  return 'id_note'
+}
+
+function buildIdentity(
+  mode: AccountIdentityMode,
+  cookieId: string,
+  acc?: { note?: string; display_name?: string | null },
+): { primary: string; secondary: string } {
+  const id = String(cookieId || '')
+  const nick = (acc?.display_name || '').trim()
+  const note = (acc?.note || '').trim()
+  const nickOrId = nick || id
+
+  let primary = id
+  let secondary = ''
+  switch (mode) {
+    case 'nick_note':
+      primary = note ? `${nickOrId}（${note}）` : nickOrId
+      secondary = id
+      break
+    case 'nick':
+      primary = nickOrId
+      secondary = id
+      break
+    case 'id':
+      primary = id
+      secondary = nick
+      break
+    case 'note':
+      primary = note || nickOrId
+      secondary = note ? nick : ''
+      break
+    case 'id_note':
+    default:
+      primary = note ? `${id}（${note}）` : id
+      secondary = nick
+      break
+  }
+  if (secondary === primary) secondary = ''
+  return { primary, secondary }
+}
+
 
 // 列配置类型
 type ColumnKey = 'cookie_id' | 'order_id' | 'receiver' | 'item_id' | 'sku_info' | 'buyer_id' | 'buyer_fish_nick' | 'chat_id' | 'quantity' | 'amount' | 'status' | 'delivery_method' | 'delivery_send_status' | 'delivery_fail_reason' | 'is_bargain' | 'is_rated' | 'is_red_flower' | 'is_unregistered' | 'unregister_error_reason' | 'is_agent_order' | 'source' | 'placed_at' | 'created_at'
@@ -106,7 +159,37 @@ export function Orders() {
   const [showFilters, setShowFilters] = useState(false)
 
   // 拉黑弹窗状态
+  // 账号标识模式：state 只用于触发重渲染，真实值每次从 localStorage 读
+  const [identityMode, setIdentityMode] = useState<AccountIdentityMode>(() => readIdentityMode())
+  useEffect(() => {
+    const sync = () => {
+      const v = readIdentityMode()
+      setIdentityMode(prev => (prev === v ? prev : v))
+    }
+    sync()
+    window.addEventListener('focus', sync)
+    window.addEventListener('storage', sync)
+    const timer = window.setInterval(sync, 1200)
+    return () => {
+      window.removeEventListener('focus', sync)
+      window.removeEventListener('storage', sync)
+      window.clearInterval(timer)
+    }
+  }, [])
+
   const [blacklistModal, setBlacklistModal] = useState<{ open: boolean; orders: Array<{ buyer_id: string; cookie_id: string; item_id: string }> }>({ open: false, orders: [] })
+
+  // 按模式渲染账号标识（逻辑见模块级 buildIdentity）
+  const renderAccountIdentity = useCallback(
+    (order: { cookie_id: string }) => {
+      const acc = accounts.find(a => a.id === order.cookie_id) as
+        | { note?: string; display_name?: string | null }
+        | undefined
+      return buildIdentity(identityMode, order.cookie_id, acc)
+    },
+    [accounts, identityMode],
+  )
+
 
   // 列配置状态
   const [columns, setColumns] = useState<ColumnConfig[]>(() => {
@@ -593,7 +676,7 @@ export function Orders() {
           </div>
         )}
         <div className="flex-1 overflow-x-auto overflow-y-auto scrollbar-visible">
-          <table className="table-ios min-w-[1800px]">
+          <table className="table-ios table-compact" style={{ minWidth: 'max-content' }}>
             <thead className="sticky top-0 bg-slate-50 dark:bg-slate-700/50 z-10">
               <tr>
                 <th className="w-10">
@@ -635,19 +718,20 @@ export function Orders() {
                       </td>
                       {visibleColumns.map(col => {
                         switch (col.key) {
-                          case 'cookie_id':
+                          case 'cookie_id': {
+                            const ident = renderAccountIdentity(order)
                             return (
-                              <td key={col.key} className="whitespace-nowrap font-medium text-blue-600 dark:text-blue-400 max-w-[180px] truncate" title={(() => {
-                                const account = accounts.find(acc => acc.id === order.cookie_id)
-                                return account?.note ? `${order.cookie_id} (${account.note})` : order.cookie_id
-                              })()}>
-                                {(() => {
-                                  const account = accounts.find(acc => acc.id === order.cookie_id)
-                                  return account?.note ? `${order.cookie_id} (${account.note})` : order.cookie_id
-                                })()}
+                              <td key={col.key} className="whitespace-nowrap font-medium text-blue-600 dark:text-blue-400" title={ident.primary + (ident.secondary ? ' / ' + ident.secondary : '')}>
+                                <div className="flex flex-col gap-0.5 leading-tight">
+                                  <span>{ident.primary}</span>
+                                  {ident.secondary && (
+                                    <span className="text-[11px] font-normal text-slate-500 dark:text-slate-400">{ident.secondary}</span>
+                                  )}
+                                </div>
                               </td>
                             )
-                          case 'order_id':
+                          }
+case 'order_id':
                             return <td key={col.key} className="whitespace-nowrap font-mono text-sm text-slate-600 dark:text-slate-300">{order.order_id}</td>
                           case 'receiver':
                             return (

@@ -830,6 +830,37 @@ async def batch_offline_items(
         f"成功={suc_count}, 失败={fail_count}"
     )
 
+    # 下架成功的商品立即打「已下架」标记，列表无需等下一轮全量同步就能显示标识
+    ok_ids = [
+        str(r.get("item_id"))
+        for r in (result.get("results") or [])
+        if r.get("success") and r.get("item_id")
+    ]
+    if ok_ids:
+        try:
+            from datetime import datetime as _dt
+
+            from sqlalchemy import update as _update
+
+            from common.db.session import async_session_maker
+            from common.models.xy_catalog_item import XYCatalogItem
+
+            async with async_session_maker() as _s:
+                await _s.execute(
+                    _update(XYCatalogItem)
+                    .where(
+                        XYCatalogItem.account_pk == account.id,
+                        XYCatalogItem.item_id.in_(ok_ids),
+                    )
+                    .values(off_shelf_seen_at=_dt.now())
+                )
+                await _s.commit()
+            logger.info(
+                f"批量下架打标完成: 账号={account.account_id}, 标记 {len(ok_ids)} 件为已下架"
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"批量下架打标失败（不影响下架本身）: {exc}")
+
     data = {"results": result.get("results", []), "suc_count": suc_count, "fail_count": fail_count}
     # 全部失败：透传闲鱼返回的失败原因，便于前端展示
     if suc_count == 0:

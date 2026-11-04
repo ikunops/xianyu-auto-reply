@@ -35,6 +35,7 @@ class AccountDetail(BaseModel):
         description="禁止发货排除商品列表（命中此列表的 item_id 不受禁止发货拦截）",
     )
     remark: str | None = None
+    display_name: str | None = None
     pause_duration: int | None = None
     message_expire_time: int | None = None
     reply_delay_seconds: int | None = None
@@ -51,6 +52,7 @@ class AccountOption(BaseModel):
     pk: int
     id: str
     remark: str | None = None
+    display_name: str | None = None
     enabled: bool = True
     show_browser: bool = False
 
