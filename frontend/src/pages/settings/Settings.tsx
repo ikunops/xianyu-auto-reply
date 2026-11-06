@@ -25,6 +25,7 @@ import { applyThemeSettings, normalizeThemeAppearanceSettings, normalizeThemeFon
 import { DisclaimerSettingsCard } from './DisclaimerSettingsCard'
 import { CaptchaCooldownSettingsCard } from './CaptchaCooldownSettingsCard'
 import { LoginBrandingSettingsCard } from './LoginBrandingSettingsCard'
+import { LogRetentionSettingsCard } from './LogRetentionSettingsCard'
 import { MenuVisibilitySettings } from './MenuVisibilitySettings'
 import { ThemeAppearanceSettingsCard } from './ThemeAppearanceSettingsCard'
 import { ThemeFontSettingsCard } from './ThemeFontSettingsCard'
@@ -606,12 +607,15 @@ export function Settings() {
       )}
 
       {user?.is_admin && (
-        <LoginBrandingSettingsCard
-          settings={loginBrandingSettings}
-          saving={loginBrandingSaving}
-          onChange={handleLoginBrandingChange}
-          onSave={handleLoginBrandingSave}
-        />
+        <>
+          <LoginBrandingSettingsCard
+            settings={loginBrandingSettings}
+            saving={loginBrandingSaving}
+            onChange={handleLoginBrandingChange}
+            onSave={handleLoginBrandingSave}
+          />
+          <LogRetentionSettingsCard />
+        </>
       )}
 
       {user?.is_admin && (

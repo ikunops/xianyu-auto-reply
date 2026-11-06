@@ -32,6 +32,7 @@ from app.services.scheduler.api_cookie_renew_task import api_cookie_renew_task_s
 from app.services.scheduler.close_notice_task import close_notice_task_service
 from app.services.scheduler.red_flower_task import RedFlowerTask
 from app.services.scheduler.db_backup_task import db_backup_task_service
+from app.services.scheduler.log_retention_task import log_retention_task_service
 from app.services.scheduler.stats_daily_task import stats_daily_task_service
 from app.services.scheduler.delivery_timeout_task import delivery_timeout_task_service
 from app.services.scheduler.listing_monitor_task import listing_monitor_task_service
@@ -87,6 +88,7 @@ class SchedulerService:
         self._close_notice_task_handle: Optional[asyncio.Task] = None
         self._red_flower_task_handle: Optional[asyncio.Task] = None
         self._db_backup_task_handle: Optional[asyncio.Task] = None
+        self._log_retention_task_handle: Optional[asyncio.Task] = None
         self._stats_daily_task_handle: Optional[asyncio.Task] = None
         self._delivery_timeout_task_handle: Optional[asyncio.Task] = None
         self._listing_monitor_task_handle: Optional[asyncio.Task] = None
@@ -170,6 +172,7 @@ class SchedulerService:
         self._close_notice_task_handle = asyncio.create_task(self._run_close_notice_loop())
         self._red_flower_task_handle = asyncio.create_task(self._run_red_flower_loop())
         self._db_backup_task_handle = asyncio.create_task(self._run_db_backup_loop())
+        self._log_retention_task_handle = asyncio.create_task(self._run_log_retention_loop())
         self._stats_daily_task_handle = asyncio.create_task(self._run_stats_daily_loop())
         self._delivery_timeout_task_handle = asyncio.create_task(self._run_delivery_timeout_loop())
         self._listing_monitor_task_handle = asyncio.create_task(self._run_listing_monitor_loop())
@@ -283,6 +286,13 @@ class SchedulerService:
             except asyncio.CancelledError:
                 pass
             self._red_flower_task_handle = None
+        if self._log_retention_task_handle:
+            self._log_retention_task_handle.cancel()
+            try:
+                await self._log_retention_task_handle
+            except asyncio.CancelledError:
+                pass
+            self._log_retention_task_handle = None
         if self._db_backup_task_handle:
             self._db_backup_task_handle.cancel()
             try:
@@ -1044,6 +1054,21 @@ class SchedulerService:
         
         logger.info("[定时任务调度] 求小红花任务循环结束")
 
+
+    async def _run_log_retention_loop(self) -> None:
+        """日志保留清理循环：启动后先等 5 分钟，再每天执行一次。"""
+        logger.info("[定时任务调度] 日志保留清理循环开始")
+        try:
+            await asyncio.sleep(300)  # 错开启动风暴
+            while self._running:
+                try:
+                    await log_retention_task_service.execute()
+                except Exception as exc:  # noqa: BLE001
+                    logger.error(f"[定时任务调度] 日志清理异常: {exc}")
+                await asyncio.sleep(log_retention_task_service.interval_seconds)
+        except asyncio.CancelledError:
+            logger.info("[定时任务调度] 日志保留清理循环已取消")
+            raise
 
     async def _run_db_backup_loop(self) -> None:
         """数据库备份任务执行循环"""

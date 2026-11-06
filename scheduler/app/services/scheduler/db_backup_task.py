@@ -20,6 +20,7 @@ import asyncio
 import gzip
 import time
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Optional
 
 from loguru import logger
@@ -74,6 +75,13 @@ class DbBackupTaskService:
         start_time = time.monotonic()
 
         settings = get_settings()
+
+        # SQLite 走后端专属分支：VACUUM INTO 生成一致性快照，
+        # 不走下面的 MySQL 方言导出（SHOW CREATE TABLE / information_schema）。
+        if getattr(settings, "is_sqlite", False):
+            await self._run_backup_sqlite(start_time)
+            return
+
         database = settings.mysql_database
 
         backup_root = ensure_backup_root()
@@ -157,6 +165,86 @@ class DbBackupTaskService:
             )
         finally:
             # 无论本次备份成败，都清理过期备份（保留最近 N 天），清理失败不影响主流程
+            await self._cleanup_expired_backups()
+
+    async def _run_backup_sqlite(self, start_time: float) -> None:
+        """SQLite 备份：VACUUM INTO 生成可直接替换的 .db 快照。
+
+        - VACUUM INTO 是 SQLite 官方在线备份方式：等待读事务、输出一致性快照，
+          期间业务读写不受影响（WAL 模式下也不会阻塞写入）
+        - 输出仍是 .db 文件，恢复时直接覆盖即可，无需 .sql 重放
+        """
+        settings = get_settings()
+        backup_root = ensure_backup_root()
+        now = get_beijing_now()
+
+        src_path = str(settings.sqlite_path)
+        file_name = f"backup_sqlite_{now.strftime('%Y%m%d_%H%M%S')}.db"
+        file_path = backup_root / file_name
+
+        try:
+            if not Path(src_path).exists():
+                raise FileNotFoundError(f"SQLite 数据库文件不存在: {src_path}")
+
+            async with async_session_maker() as session:
+                # VACUUM INTO 不接受参数绑定做路径，需转义单引号
+                safe_target = str(file_path).replace("'", "''")
+                await session.execute(text(f"VACUUM INTO '{safe_target}'"))
+                await session.commit()
+
+                table_count = 0
+                total_rows = 0
+                for (tbl,) in (await session.execute(text(
+                    "SELECT name FROM sqlite_master WHERE type='table' "
+                    "AND name NOT LIKE 'sqlite_%' ORDER BY name"
+                ))).all():
+                    table_count += 1
+                    try:
+                        cnt = (await session.execute(
+                            text(f'SELECT COUNT(*) FROM "{tbl}"')
+                        )).scalar() or 0
+                        total_rows += int(cnt)
+                    except Exception:
+                        pass
+
+            file_size = file_path.stat().st_size if file_path.exists() else 0
+            duration_ms = int((time.monotonic() - start_time) * 1000)
+
+            await self._log_result(
+                status="success",
+                file_name=file_name,
+                file_path=str(file_path),
+                file_size=file_size,
+                table_count=table_count,
+                total_rows=total_rows,
+                duration_ms=duration_ms,
+                error_message=None,
+            )
+            logger.info(
+                f"【{self.task_name}】SQLite 备份完成，文件: {file_name}, "
+                f"表数: {table_count}, 行数: {total_rows}, "
+                f"大小: {file_size} 字节, 耗时: {duration_ms} ms"
+            )
+        except Exception as exc:
+            duration_ms = int((time.monotonic() - start_time) * 1000)
+            error_text = str(exc)[:1000]
+            logger.error(f"【{self.task_name}】SQLite 备份失败: {error_text}")
+            try:
+                if file_path.exists():
+                    file_path.unlink()
+            except Exception:
+                pass
+            await self._log_result(
+                status="failed",
+                file_name=None,
+                file_path=None,
+                file_size=None,
+                table_count=0,
+                total_rows=0,
+                duration_ms=duration_ms,
+                error_message=error_text,
+            )
+        finally:
             await self._cleanup_expired_backups()
 
     async def _list_tables(self, session: AsyncSession, database: str) -> list[str]:
