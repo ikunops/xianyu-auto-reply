@@ -916,11 +916,46 @@ async def deliver_order(request: DeliverOrderRequest):
                 f"order_no={request.order_no}"
             )
         elif xianyu_live.is_auto_confirm_enabled():
-            logger.info(f"【内部API】开始确认发货: order_no={request.order_no}")
-            confirm_result = await xianyu_live.auto_delivery_handler.auto_confirm(
-                order_id=request.order_no,
-                item_id=request.item_id
-            )
+            # 小刀订单专属：走免拼发货接口（groupon），不调通用确认发货
+            # 小刀成功后同样要「发链接 + 发货」，只是发货接口不同。
+            if request.is_bargain:
+                logger.info(f"【内部API】开始免拼发货（小刀订单）: order_no={request.order_no}")
+                fs_result = await xianyu_live.auto_delivery_handler.auto_freeshipping(
+                    order_id=request.order_no,
+                    item_id=request.item_id,
+                    buyer_id=request.buyer_id,
+                )
+                if fs_result and fs_result.get('success'):
+                    success_msg = fs_result.get('message', '')
+                    if 'ORDER_ALREADY_DELIVERY' in success_msg or '已发货成功' in success_msg:
+                        logger.info(f"【内部API】订单 {request.order_no} 免拼已发货过，只更新数据库状态，不再发送卡券")
+                        order_already_shipped = True
+                    else:
+                        logger.info(f"【内部API】免拼发货成功: order_no={request.order_no}")
+                else:
+                    err = fs_result.get('error', '未知错误') if fs_result else '未知错误'
+                    if 'ORDER_ALREADY_DELIVERY' in err or '已发货成功' in err:
+                        logger.info(f"【内部API】订单 {request.order_no} 免拼已发货过，只更新数据库状态")
+                        order_already_shipped = True
+                    else:
+                        logger.warning(f"【内部API】免拼发货失败: {err}")
+                        try:
+                            if db_manager.get_confirm_before_send(account_id):
+                                logger.warning(f"【内部API】发货成功再发卡券开关已开启，免拼失败，不发送卡券: {request.order_no}")
+                                return {
+                                    "success": False,
+                                    "code": 200,
+                                    "message": f"免拼发货失败，已跳过发送卡券: {err}",
+                                    "data": None,
+                                }
+                        except Exception as e:
+                            logger.warning(f"【内部API】获取发货成功再发卡券设置异常: {e}")
+            else:
+                logger.info(f"【内部API】开始确认发货: order_no={request.order_no}")
+                confirm_result = await xianyu_live.auto_delivery_handler.auto_confirm(
+                    order_id=request.order_no,
+                    item_id=request.item_id
+                )
             
             if confirm_result and confirm_result.get('success'):
                 # 检查是否是"已发货成功"的响应
@@ -953,43 +988,7 @@ async def deliver_order(request: DeliverOrderRequest):
         else:
             logger.info(f"【内部API】自动确认发货已关闭，跳过确认发货")
 
-        # 如果是小刀订单，调用免拼接口（card_only 模式和 send_before_confirm 模式下跳过）
-        if request.is_bargain and not order_already_shipped and not skip_confirm_for_card_only and not send_before_confirm_mode:
-            logger.info(f"【内部API】检测到小刀订单，调用免拼发货接口: order_no={request.order_no}")
-            freeshipping_result = await xianyu_live.auto_delivery_handler.auto_freeshipping(
-                order_id=request.order_no,
-                item_id=request.item_id,
-                buyer_id=request.buyer_id
-            )
-            
-            if freeshipping_result and freeshipping_result.get('success'):
-                # 检查是否是"已发货成功"的响应
-                success_msg = freeshipping_result.get('message', '')
-                if 'ORDER_ALREADY_DELIVERY' in success_msg or '已发货成功' in success_msg:
-                    logger.info(f"【内部API】订单 {request.order_no} 免拼已发货过，只更新数据库状态，不再发送卡券")
-                    order_already_shipped = True
-                else:
-                    logger.info(f"【内部API】免拼发货成功: order_no={request.order_no}")
-            else:
-                error_msg = freeshipping_result.get('error', '未知错误') if freeshipping_result else '未知错误'
-                # 如果是已发货，也标记为已发货
-                if 'ORDER_ALREADY_DELIVERY' in error_msg or '已发货成功' in error_msg:
-                    logger.info(f"【内部API】订单 {request.order_no} 免拼已发货过，只更新数据库状态，不再发送卡券")
-                    order_already_shipped = True
-                else:
-                    logger.warning(f"【内部API】免拼发货失败: {error_msg}")
-                    # 检查"发货成功再发卡券"开关，如果开启则不发送卡券
-                    try:
-                        if db_manager.get_confirm_before_send(account_id):
-                            logger.warning(f"【内部API】发货成功再发卡券开关已开启，免拼发货失败，不发送卡券: {request.order_no}")
-                            return {
-                                "success": False,
-                                "code": 200,
-                                "message": f"免拼发货失败，已跳过发送卡券: {error_msg}",
-                                "data": None,
-                            }
-                    except Exception as e:
-                        logger.warning(f"【内部API】获取发货成功再发卡券设置异常: {e}")
+        # 小刀订单已在上面专属分支处理（互斥，不再重复调用免拼接口）
         
         # 如果订单已发货，只返回状态同步结果，不发送卡券
         if order_already_shipped:
