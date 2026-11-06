@@ -128,7 +128,62 @@ async def check_cards(
             summary[res["status"]] = summary.get(res["status"], 0) + 1
             if res["status"] in ("partial", "dead"):
                 summary["bad_card_ids"].append(card_id)
+            dead = [l["url"] for l in res.get("links", []) if l.get("alive") is False]
+            if dead:
+                summary.setdefault("dead_links", {})[str(card_id)] = dead
         await session.commit()
 
     logger.info(f"卡券链接验活完成: {summary}")
     return summary
+
+
+async def prune_dead_links(dead_links: Dict[str, List[str]]) -> Dict[str, int]:
+    """从卡券正文剔除确认失效的链接行。
+
+    策略：
+    - 只剔除 alive=False 的链接（unknown 视为限流误报，不动）
+    - 含死链的整行删除；紧随其后的提取码行一并删除
+    - 「N. 」编号自动重排
+    - 剔完正文无任何网盘链接的卡券自动停用（enabled=False），
+      避免自动发货把空内容发给买家
+    """
+    import re as _re
+    pruned: Dict[str, int] = {}
+    async with async_session_maker() as session:
+        for cid_s, urls in dead_links.items():
+            card = (
+                await session.execute(select(Card).where(Card.id == int(cid_s)))
+            ).scalars().first()
+            if not card:
+                continue
+            text = str(card.text_content or "")
+            lines = text.split("\n")
+            drop = set()
+            for i, ln in enumerate(lines):
+                for u in urls:
+                    if u in ln:
+                        drop.add(i)
+                        if i + 1 < len(lines) and "提取码" in lines[i + 1]:
+                            drop.add(i + 1)
+            if not drop:
+                continue
+            new_lines = [ln for i, ln in enumerate(lines) if i not in drop]
+            # 重排「N. 」编号
+            num = 0
+            for i, ln in enumerate(new_lines):
+                m = _re.match(r"^(\s*)(\d+)\.\s", ln)
+                if m:
+                    num += 1
+                    new_lines[i] = f"{m.group(1)}{num}. " + ln[m.end():]
+            new_text = "\n".join(new_lines)
+            card.text_content = new_text
+            if not extract_pan_links(new_text):
+                card.enabled = False
+                logger.warning(f"【卡券 {cid_s}】剔除死链后已无有效链接，自动停用")
+            pruned[cid_s] = len(drop)
+            logger.info(
+                f"【卡券 {cid_s}】自动剔除 {len(drop)} 行死链，"
+                f"剩余链接 {len(extract_pan_links(new_text))} 条"
+            )
+        await session.commit()
+    return pruned

@@ -70,6 +70,15 @@ class DaySwitchTaskService:
                             f"【{self.task_name}】⚠️ 发现失效链接卡券 {summary['partial'] + summary['dead']} 张，"
                             f"请到卡券页查看（card_ids={summary.get('bad_card_ids', [])[:20]}）"
                         )
+                    # 自动剔除确认失效的链接（只剔 alive=False，unknown 不动），
+                    # 剔完无链接的卡券自动停用，避免发货发空内容
+                    if summary.get("dead_links"):
+                        from common.services.link_check_service import prune_dead_links
+                        pruned = await prune_dead_links(summary["dead_links"])
+                        if pruned:
+                            logger.info(
+                                f"【{self.task_name}】已自动剔除死链接行: {pruned}"
+                            )
                 else:
                     logger.info(f"【{self.task_name}】卡券链接验活已关闭（link_check.enabled=false），跳过")
             except Exception as _le:  # noqa: BLE001
