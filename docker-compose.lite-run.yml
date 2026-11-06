@@ -46,7 +46,7 @@ services:
       start_period: 90s
 
   websocket:
-    image: xianyu-auto-reply-websocket:latest
+    image: xianyu-websocket-slim:v1
     container_name: lite-websocket
     restart: unless-stopped
     init: true
