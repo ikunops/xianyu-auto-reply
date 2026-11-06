@@ -482,7 +482,15 @@ class OrderService:
             )
             result = await self.session.execute(stmt)
             await self.session.commit()
-            return result.rowcount > 0
+            changed = result.rowcount > 0
+            if changed:
+                # 实时推送到订单页（失败不影响主流程）
+                try:
+                    from common.services.order_event_bus import notify_order_changed
+                    await notify_order_changed(order_no, "delivery_done", {"status": status})
+                except Exception:
+                    pass
+            return changed
         except Exception as e:
             logger.error(f"更新订单发货信息失败: {e}")
             await self.session.rollback()

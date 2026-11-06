@@ -1,7 +1,7 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { motion } from 'framer-motion'
 import { ShoppingCart, RefreshCw, Search, Trash2, Eye, X, Send, Loader2, Settings, Filter, Ban, ExternalLink } from 'lucide-react'
-import { fetchXianyuOrders, getOrders, deleteOrder, batchDeleteOrders, getOrderDetail, manualDelivery, type OrderDetail, type OrderFilterParams } from '@/api/orders'
+import { fetchXianyuOrders, getOrders, deleteOrder, batchDeleteOrders, getOrderDetail, manualDelivery, type OrderDetail, type OrderFilterParams , createOrdersWebSocket } from '@/api/orders'
 import { getAccountDetails } from '@/api/accounts'
 import { useUIStore } from '@/store/uiStore'
 import { useAuthStore } from '@/store/authStore'
@@ -306,6 +306,60 @@ export function Orders() {
     if (!_hasHydrated || !isAuthenticated || !token) return
     loadAccounts()
     loadOrders(1, pageSize, filters)
+  }, [_hasHydrated, isAuthenticated, token])
+
+  // 用 ref 持有最新的 loadOrders，避免 WS 回调里闭包捕获首次渲染的旧函数
+  const loadOrdersRef = useRef(loadOrders)
+  loadOrdersRef.current = loadOrders
+
+  // 订单状态实时推送：后端在发货/确认发货/小红花等变更时广播，收到即刷新列表
+  useEffect(() => {
+    if (!_hasHydrated || !isAuthenticated || !token) return
+    let ws: WebSocket | null = null
+    let timer: number | undefined
+    let closed = false
+    let retry = 0
+
+    const connect = () => {
+      if (closed) return
+      try {
+        ws = createOrdersWebSocket()
+      } catch {
+        return
+      }
+      ws.onopen = () => {
+        retry = 0
+      }
+      ws.onmessage = (ev) => {
+        try {
+          const data = JSON.parse(String(ev.data))
+          if (data && data.event) {
+            // 事件很轻，直接重新拉当前页即可
+            loadOrdersRef.current()
+          }
+        } catch {
+          /* 忽略非 JSON 帧（如 pong） */
+        }
+      }
+      ws.onclose = () => {
+        if (closed) return
+        retry = Math.min(retry + 1, 6)
+        const delay = Math.min(1000 * 2 ** retry, 30000)
+        timer = window.setTimeout(connect, delay)
+      }
+    }
+
+    connect()
+    const ping = window.setInterval(() => {
+      if (ws && ws.readyState === WebSocket.OPEN) ws.send('ping')
+    }, 25000)
+
+    return () => {
+      closed = true
+      window.clearInterval(ping)
+      if (timer) window.clearTimeout(timer)
+      try { ws?.close() } catch { /* ignore */ }
+    }
   }, [_hasHydrated, isAuthenticated, token])
 
   const handleDelete = async (id: string) => {

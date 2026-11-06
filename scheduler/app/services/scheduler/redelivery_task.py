@@ -358,6 +358,54 @@ class RedeliveryTask:
                 )
                 continue
     
+    async def _confirm_platform_shipped(
+        self,
+        account_id: str,
+        order_no: str,
+        item_id: str,
+        buyer_id: str,
+        is_bargain: bool,
+    ) -> tuple[bool, str]:
+        """卡券发出后，在闲鱼平台补确认发货（无需物流）。
+
+        deliver 接口内部已尝试过 auto_confirm，但它在重试耗尽后会静默失败，
+        卡券仍会发出——造成「卡券已发、平台未点已发货」。这里显式补一次，
+        保证「发链接」与「点已发货」成对发生。
+
+        幂等：平台返回已发货/ORDER_ALREADY_DELIVERY 视为成功。
+
+        Returns:
+            (是否已确认发货, 说明文字)
+        """
+        settings = get_settings()
+        url = f"{settings.websocket_service_url}/internal/orders/confirm-no-logistics"
+        payload = {
+            "account_id": account_id,
+            "order_no": order_no,
+            "item_id": item_id,
+            "buyer_id": buyer_id,
+            "is_bargain": bool(is_bargain),
+        }
+        try:
+            client = get_http_client()
+            result = await client.post(url, json=payload)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"[定时补发货] 订单 {order_no} 补确认发货异常: {exc}")
+            return False, f"补确认发货异常: {exc}"
+
+        if result.get("success"):
+            logger.info(f"[定时补发货] 订单 {order_no} 平台已确认发货")
+            return True, "已确认发货"
+
+        message = str(result.get("message") or result.get("error") or "未知错误")
+        # 幂等：平台已发货也算成功
+        if "ORDER_ALREADY_DELIVERY" in message or "已发货" in message:
+            logger.info(f"[定时补发货] 订单 {order_no} 平台此前已确认发货")
+            return True, "已确认发货（此前已点）"
+
+        logger.warning(f"[定时补发货] 订单 {order_no} 补确认发货失败: {message}")
+        return False, message
+
     async def _process_order(
         self,
         session: AsyncSession,
@@ -668,6 +716,24 @@ class RedeliveryTask:
                             f"已标记发货但批次日志记为失败: {final_reason}"
                         )
                         return False, final_reason, cookie_string
+
+                    # 卡券已发出，补一次平台确认发货（deliver 内部的 auto_confirm 可能已静默失败）
+                    confirmed, confirm_msg = await self._confirm_platform_shipped(
+                        account_id=account_id,
+                        order_no=order_no,
+                        item_id=order.item_id or "",
+                        buyer_id=order.buyer_id or "",
+                        is_bargain=bool(order.is_bargain),
+                    )
+                    if not confirmed:
+                        # 不阻塞（卡券已发出，重发有资损风险），但记录原因让前端可见
+                        try:
+                            from common.services.order_service import OrderService
+                            await OrderService(session).update_order_delivery_fail_reason(
+                                order_no, f"卡券已发，但平台确认发货失败：{confirm_msg}"
+                            )
+                        except Exception as warn_err:  # noqa: BLE001
+                            logger.warning(f"[定时补发货] 订单 {order_no} 写入确认发货失败原因失败: {warn_err}")
 
                     logger.info(f"[定时补发货] 订单 {order_no} 发货成功")
                     return True, None, cookie_string

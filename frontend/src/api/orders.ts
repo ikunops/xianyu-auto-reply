@@ -135,3 +135,16 @@ export const batchDeleteOrders = (ids: number[]): Promise<ApiResponse> => {
 export const updateOrderStatus = async (_id: string, _status: string): Promise<ApiResponse> => {
   return { success: false, message: '后端暂未实现订单状态更新接口' }
 }
+
+/**
+ * 创建订单状态实时推送 WebSocket 连接。
+ *
+ * 后端在订单发货/确认发货/小红花等状态变更时广播轻量事件，
+ * 前端收到后自行刷新列表，保证「发送状态」等列不会停留在旧值。
+ */
+export function createOrdersWebSocket(): WebSocket {
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+  const token = localStorage.getItem('auth_token') || ''
+  const url = `${proto}//${window.location.host}/api/v1/orders/ws?token=${encodeURIComponent(token)}`
+  return new WebSocket(url)
+}
