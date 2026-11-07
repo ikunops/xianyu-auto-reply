@@ -47,12 +47,13 @@ export function OrderAmountChart() {
   const { addToast } = useUIStore()
   const [loading, setLoading] = useState(true)
   const [data, setData] = useState<OrderTrendItem[]>([])
+  const [range, setRange] = useState<'30' | 'year' | 'all'>('30')
 
   /** 加载趋势数据 */
   const loadTrend = async () => {
     try {
       setLoading(true)
-      const result = await getOrderAmountTrend()
+      const result = await getOrderAmountTrend(range)
       setData(result)
     } catch {
       addToast({ type: 'error', message: '加载订单金额趋势失败' })
@@ -63,7 +64,7 @@ export function OrderAmountChart() {
 
   useEffect(() => {
     loadTrend()
-  }, [])
+  }, [range])
 
   // 计算汇总数据
   const totalAmount = data.reduce((s, d) => s + d.amount, 0)
@@ -77,6 +78,21 @@ export function OrderAmountChart() {
           <TrendingUp className="w-4 h-4" />
           近30天订单金额趋势
         </h2>
+      <div className="flex gap-2 mt-2">
+        {([['30', '近30天'], ['year', '今年'], ['all', '全部']] as const).map(([v, lab]) => (
+          <button
+            key={v}
+            onClick={() => setRange(v)}
+            className={`px-3 py-1 rounded-full text-xs border transition ${
+              range === v
+                ? 'bg-blue-500 text-white border-blue-500'
+                : 'bg-transparent border-slate-300 dark:border-slate-600 text-slate-500'
+            }`}
+          >
+            {lab}
+          </button>
+        ))}
+      </div>
         <div className="flex items-center gap-3">
           {/* 汇总指标 */}
           <div className="hidden sm:flex items-center gap-4 text-sm">

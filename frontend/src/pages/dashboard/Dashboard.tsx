@@ -6,6 +6,7 @@ import { type AdminStats, type TodayStats, getAdminStats, getTodayStats } from '
 import { useUIStore } from '@/store/uiStore'
 import { useAuthStore } from '@/store/authStore'
 import { OrderAmountChart } from '@/components/common/OrderAmountChart'
+import { TrafficOverviewCard } from '@/components/common/TrafficOverviewCard'
 
 interface DashboardStats {
   totalAccounts: number
@@ -298,6 +299,15 @@ export function Dashboard() {
         transition={{ delay: 0.35, duration: 0.3 }}
       >
         <OrderAmountChart />
+      </motion.div>
+
+      {/* 流量看板：浏览趋势 + TOP商品 + 成交概览 */}
+      <motion.div
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ delay: 0.38, duration: 0.3 }}
+      >
+        <TrafficOverviewCard />
       </motion.div>
 
       {/* Today Stats - 今日统计（管理员专属） */}

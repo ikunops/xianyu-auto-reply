@@ -930,19 +930,43 @@ async def get_account_stats(
 
 @router.get("/stats/order-trend", response_model=ApiResponse)
 async def get_order_amount_trend(
+    range: str = Query("30", description="趋势范围：30=近30天，year=今年，all=全部"),
     current_user: User = Depends(deps.get_current_active_user),
     session = Depends(deps.get_db_session),
 ) -> ApiResponse:
-    """获取近30天每日订单金额趋势
+    """获取订单金额趋势
 
+    - range=30：近30天（默认）；range=year：今年1月1日起；range=all：全部历史
     - 普通用户：汇总该用户所有账号的订单金额
     - 管理员：汇总所有用户的所有账号订单金额
     - 排除已关闭/已取消的订单
     """
     owner_id, _ = resolve_owner_scope(current_user)
-    trend_data = await DashboardStatsService(session).get_order_amount_trend(owner_id=owner_id, days=30)
+    svc = DashboardStatsService(session)
+    if range == "year":
+        trend_data = await svc.get_order_amount_trend(owner_id=owner_id, mode="year")
+    elif range == "all":
+        trend_data = await svc.get_order_amount_trend(owner_id=owner_id, mode="all")
+    else:
+        trend_data = await svc.get_order_amount_trend(owner_id=owner_id, days=30)
 
     return ApiResponse(success=True, message="获取订单金额趋势成功", data={"trend": trend_data})
+
+
+@router.get("/stats/traffic-overview", response_model=ApiResponse)
+async def get_traffic_overview(
+    current_user: User = Depends(deps.get_current_active_user),
+    session = Depends(deps.get_db_session),
+) -> ApiResponse:
+    """流量看板：近7天浏览TOP商品 + 近14天浏览趋势。
+
+    数据源：xy_item_stats_daily（stats_daily 任务每日采集的
+    浏览/想要/收藏，来自闲鱼商品详情接口）。
+    """
+    from app.services.dashboard_stats_service import get_traffic_overview
+    owner_id, _ = resolve_owner_scope(current_user)
+    data = await get_traffic_overview(session, owner_id=owner_id)
+    return ApiResponse(success=True, message="获取流量看板成功", data=data)
 
 
 @router.post("/export")

@@ -397,9 +397,29 @@ class DashboardStatsService:
             "today_agent_orders": int(today_stats["today_agent_orders"]),
         }
 
-    async def get_order_amount_trend(self, *, owner_id: int | None, days: int = 30) -> list[dict[str, int | float | str]]:
-        """获取近N天订单金额趋势。"""
-        start_date = self._build_today_start() - timedelta(days=days - 1)
+    async def get_order_amount_trend(
+        self, *, owner_id: int | None, days: int = 30, mode: str = "days"
+    ) -> list[dict[str, int | float | str]]:
+        """获取订单金额趋势。
+
+        mode: days=近N天（默认30）；year=今年1月1日起；all=全部历史（按最早订单日算）。
+        days 模式 date 显示 MM-DD，year/all 显示 YYYY-MM-DD。
+        """
+        today_start = self._build_today_start()
+        if mode == "year":
+            start_date = today_start.replace(month=1, day=1)
+        elif mode == "all":
+            min_row = (
+                await self.session.execute(select(func.min(XYOrder.placed_at)))
+            ).scalar()
+            min_day = str(min_row)[:10] if min_row else str(today_start)[:10]
+            from datetime import datetime as _dt
+            start_date = _dt.strptime(min_day, "%Y-%m-%d")
+        else:
+            start_date = today_start - timedelta(days=days - 1)
+        # year/all 模式的天数由起止日期决定，不能用默认 30 天循环
+        if mode in ("year", "all"):
+            days = (today_start - start_date).days + 1
 
         # 只按真实下单时间(placed_at)统计趋势，不对 created_at 做回退，
         # 避免同步历史订单时 created_at=今天被误算到今日曲线
@@ -429,7 +449,7 @@ class DashboardStatsService:
         trend_data: list[dict[str, int | float | str]] = []
         for index in range(days):
             current_day = start_date + timedelta(days=index)
-            date_key = current_day.strftime("%m-%d")
+            date_key = current_day.strftime("%m-%d" if mode == "days" else "%Y-%m-%d")
             trend_data.append(
                 {
                     "date": date_key,
@@ -438,3 +458,81 @@ class DashboardStatsService:
                 }
             )
         return trend_data
+
+
+async def get_traffic_overview(session, owner_id: int | None) -> dict:
+    """流量看板聚合：近7天浏览 TOP 商品 + 近14天全账号浏览趋势。
+
+    数据源 xy_item_stats_daily（stats_daily 任务每日采集）。
+    owner_id 过滤经 xy_accounts 关联（lite 个人版单用户，基本全过）。
+    """
+    from sqlalchemy import text
+    from datetime import datetime, timedelta
+
+    now = datetime.now()
+    d7 = (now - timedelta(days=7)).strftime("%Y-%m-%d")
+    d14 = (now - timedelta(days=14)).strftime("%Y-%m-%d")
+
+    owner_filter = ""
+    params: dict = {"d7": d7, "d14": d14}
+    if owner_id is not None:
+        owner_filter = "AND a.owner_id = :oid"
+        params["oid"] = owner_id
+
+    top_rows = (
+        await session.execute(
+            text(
+                f"""
+                SELECT s.item_id,
+                       COALESCE(MAX(i.title), '') AS title,
+                       SUM(s.browse_cnt) AS browse,
+                       SUM(s.want_cnt) AS want,
+                       SUM(s.collect_cnt) AS collect
+                FROM xy_item_stats_daily s
+                LEFT JOIN xy_catalog_items i
+                       ON i.item_id = s.item_id
+                JOIN xy_accounts a ON a.account_id = s.account_id
+                WHERE s.stat_date >= :d7 {owner_filter}
+                GROUP BY s.item_id
+                ORDER BY browse DESC
+                LIMIT 10
+                """
+            ),
+            params,
+        )
+    ).all()
+
+    trend_rows = (
+        await session.execute(
+            text(
+                f"""
+                SELECT s.stat_date AS d,
+                       SUM(s.browse_cnt) AS browse,
+                       SUM(s.want_cnt) AS want
+                FROM xy_item_stats_daily s
+                JOIN xy_accounts a ON a.account_id = s.account_id
+                WHERE s.stat_date >= :d14 {owner_filter}
+                GROUP BY s.stat_date
+                ORDER BY s.stat_date
+                """
+            ),
+            params,
+        )
+    ).all()
+
+    return {
+        "top_items": [
+            {
+                "item_id": r.item_id,
+                "title": r.title or "(未知商品)",
+                "browse": int(r.browse or 0),
+                "want": int(r.want or 0),
+                "collect": int(r.collect or 0),
+            }
+            for r in top_rows
+        ],
+        "browse_trend": [
+            {"date": str(r.d)[5:], "browse": int(r.browse or 0), "want": int(r.want or 0)}
+            for r in trend_rows
+        ],
+    }

@@ -713,9 +713,9 @@ export interface OrderTrendItem {
   count: number
 }
 
-// 获取近14天订单金额趋势
-export const getOrderAmountTrend = async (): Promise<OrderTrendItem[]> => {
-  const response = await get<ApiResponse<{ trend: OrderTrendItem[] }>>(`${COOKIE_PREFIX}/stats/order-trend`)
+// 获取订单金额趋势（range: 30=近30天 / year=今年 / all=全部）
+export const getOrderAmountTrend = async (range: string = '30'): Promise<OrderTrendItem[]> => {
+  const response = await get<ApiResponse<{ trend: OrderTrendItem[] }>>(`${COOKIE_PREFIX}/stats/order-trend?range=${encodeURIComponent(range)}`)
   if (!response.success || !response.data) {
     throw new Error(response.message || '获取订单金额趋势失败')
   }
@@ -809,4 +809,55 @@ export const probeAccountToken = (id: string): Promise<ApiResponse> => {
 // 手动解除滑块冷却（失败计数清零）
 export const resetCaptchaCooldown = (id: string): Promise<ApiResponse> => {
   return post(`${COOKIE_PREFIX}/captcha-cooldown/${id}/reset`, {})
+}
+
+/** 流量看板：TOP商品 + 浏览趋势 */
+export interface TrafficTopItem {
+  item_id: string
+  title: string
+  browse: number
+  want: number
+  collect: number
+}
+export interface TrafficOverview {
+  top_items: TrafficTopItem[]
+  browse_trend: Array<{ date: string; browse: number; want: number }>
+}
+
+// 获取流量看板（近7天TOP商品 + 近14天浏览趋势）
+export const getTrafficOverview = async (): Promise<TrafficOverview | null> => {
+  const response = await get<ApiResponse<TrafficOverview>>(`${COOKIE_PREFIX}/stats/traffic-overview`)
+  if (!response.success || !response.data) return null
+  return response.data
+}
+
+/** 成交概览（数据罗盘 seller-summary，取单个账号近7天） */
+export interface PaySummary {
+  payAmt?: string | number
+  payOrdCnt?: string | number
+  aov?: string | number
+}
+
+export const getSellerPaySummary = async (accountId: number): Promise<PaySummary | null> => {
+  try {
+    const response = await post<ApiResponse<{ data?: { data?: Record<string, unknown> } }>>(
+      '/api/v1/data-analysis/seller-summary',
+      { account_id: accountId, date_type: 'recent7d' },
+    )
+    const payload = response?.data as { data?: { data?: Record<string, unknown> } } | undefined
+    const inner = payload?.data?.data
+    if (!inner) return null
+    // bannerDataList 里按 metricName 取值
+    const out: PaySummary = {}
+    const banner = (inner as Record<string, { bannerDataList?: Array<{ metricName?: string; value?: string | number }> }>)
+      .graphBannerBenchData?.bannerDataList
+    for (const b of banner || []) {
+      if (b?.metricName === 'payAmt') out.payAmt = b.value
+      if (b?.metricName === 'payOrdCnt') out.payOrdCnt = b.value
+      if (b?.metricName === 'aov') out.aov = b.value
+    }
+    return out
+  } catch {
+    return null
+  }
 }
