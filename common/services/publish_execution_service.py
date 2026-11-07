@@ -115,8 +115,9 @@ async def _bind_material_card_after_publish(
 
     锚定走"卡券唯一键 = 分享链接"那条边：素材来源链接里的 pwd_id → 反查正文含该 pwd_id 的卡券。
     刻意不用 xy_cards.material_id：那列是早期按名称猜的回填，实测有错绑。
-    守卫：① 商品已有任何卡券关联则直接跳过（挂两张会让发货端"唯一卡券"判定失败）；
-          ② 命中 0 张或多张都不绑，留给人工。
+    守卫：商品已有任何卡券关联则直接跳过（出生已绑的不重复绑）。
+    多卡命中：同一资源可出现在多个组合素材里（单科/整套/合集），命中多张属正常，
+    按"发货次数最多、编号最小"挑一张绑定，发货端内容等价。
     """
     if not material_id or not item_id:
         return {"card_bound": 0, "card_bind_message": ""}
