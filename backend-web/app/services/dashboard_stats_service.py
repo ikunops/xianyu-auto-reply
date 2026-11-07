@@ -421,6 +421,50 @@ class DashboardStatsService:
         if mode in ("year", "all"):
             days = (today_start - start_date).days + 1
 
+        # year/all 模式：按月聚合（X 轴点数适中，月维度金额有起伏）
+        # days 模式保持按天（原逻辑）
+        if mode in ("year", "all"):
+            from sqlalchemy import text as _text
+            owner_filter = ""
+            mparams: dict = {"start": str(start_date)[:10]}
+            if owner_id is not None:
+                owner_filter = "AND o.owner_id = :oid"
+                mparams["oid"] = owner_id
+            rows = (
+                await self.session.execute(
+                    _text(
+                        f"""
+                        SELECT strftime('%Y-%m', o.placed_at) AS m,
+                               COALESCE(SUM(o.amount), 0) AS amt,
+                               COUNT(*) AS cnt
+                        FROM xy_orders o
+                        WHERE o.placed_at >= :start
+                          AND o.status NOT IN ('cancelled', 'closed')
+                          {owner_filter}
+                        GROUP BY m
+                        ORDER BY m
+                        """
+                    ),
+                    mparams,
+                )
+            ).all()
+            month_map = {
+                str(r.m): (round(float(r.amt or 0), 2), int(r.cnt or 0)) for r in rows
+            }
+            trend_data: list[dict[str, int | float | str]] = []
+            cur = start_date.replace(day=1)
+            end_month = today_start.replace(day=1)
+            while cur <= end_month:
+                key = cur.strftime("%Y-%m")
+                amt, cnt = month_map.get(key, (0, 0))
+                trend_data.append({"date": key, "amount": amt, "count": cnt})
+                cur = (
+                    cur.replace(year=cur.year + 1, month=1)
+                    if cur.month == 12
+                    else cur.replace(month=cur.month + 1)
+                )
+            return trend_data
+
         # 只按真实下单时间(placed_at)统计趋势，不对 created_at 做回退，
         # 避免同步历史订单时 created_at=今天被误算到今日曲线
         placed_stmt = (

@@ -76,7 +76,7 @@ export function OrderAmountChart() {
       <div className="vben-card-header flex items-center justify-between">
         <h2 className="vben-card-title flex items-center gap-2">
           <TrendingUp className="w-4 h-4" />
-          近30天订单金额趋势
+          {range === 'year' ? '今年订单金额趋势（按月）' : range === 'all' ? '全部订单金额趋势（按月）' : '近30天订单金额趋势'}
         </h2>
       <div className="flex gap-2 mt-2">
         {([['30', '近30天'], ['year', '今年'], ['all', '全部']] as const).map(([v, lab]) => (
