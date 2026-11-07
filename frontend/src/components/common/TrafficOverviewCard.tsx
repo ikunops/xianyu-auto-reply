@@ -23,8 +23,8 @@ function ChartTip({ active, payload, label }: {
   return (
     <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-600 rounded-lg shadow-lg px-3 py-2 text-sm">
       <p className="text-slate-500 dark:text-slate-400 mb-1">{label}</p>
-      <p className="font-semibold text-blue-600 dark:text-blue-400">浏览 {browse}</p>
-      <p className="text-emerald-600 text-xs">想要 {want}</p>
+      <p className="font-semibold text-blue-600 dark:text-blue-400">新增浏览 {browse}</p>
+      <p className="text-emerald-600 text-xs">新增想要 {want}</p>
     </div>
   )
 }
@@ -97,7 +97,7 @@ export function TrafficOverviewCard() {
           </div>
         ) : !data?.browse_trend?.length ? (
           <p className="text-sm text-slate-400 text-center py-6">
-            浏览数据还在积累中（stats_daily 任务每天采集一次，明天起有完整曲线）
+            每日新增按相邻两天快照差值计算（快照为累计值）
           </p>
         ) : (
           <div className="h-56">
@@ -107,8 +107,8 @@ export function TrafficOverviewCard() {
                 <XAxis dataKey="date" fontSize={12} tickLine={false} />
                 <YAxis fontSize={12} tickLine={false} allowDecimals={false} />
                 <Tooltip content={<ChartTip />} />
-                <Line type="monotone" dataKey="browse" stroke="#3D8BFF" strokeWidth={2} dot={false} name="浏览" />
-                <Line type="monotone" dataKey="want" stroke="#2ECC8F" strokeWidth={2} dot={false} name="想要" />
+                <Line type="monotone" dataKey="browse" stroke="#3D8BFF" strokeWidth={2} dot={false} name="新增浏览" />
+                <Line type="monotone" dataKey="want" stroke="#2ECC8F" strokeWidth={2} dot={false} name="新增想要" />
               </LineChart>
             </ResponsiveContainer>
           </div>
@@ -119,7 +119,7 @@ export function TrafficOverviewCard() {
           <div>
             <p className="text-sm font-semibold text-slate-600 dark:text-slate-300 mb-2 flex items-center gap-1">
               <Flame className="w-4 h-4 text-orange-500" />
-              近7天浏览 TOP 商品
+              浏览 TOP 商品（累计）
             </p>
             <div className="space-y-1.5">
               {data.top_items.map((it, i) => (

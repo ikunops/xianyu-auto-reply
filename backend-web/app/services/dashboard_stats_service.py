@@ -505,78 +505,89 @@ class DashboardStatsService:
 
 
 async def get_traffic_overview(session, owner_id: int | None) -> dict:
-    """流量看板聚合：近7天浏览 TOP 商品 + 近14天全账号浏览趋势。
+    """流量看板聚合。
 
-    数据源 xy_item_stats_daily（stats_daily 任务每日采集）。
-    owner_id 过滤经 xy_accounts 关联（lite 个人版单用户，基本全过）。
+    xy_item_stats_daily 的 browse_cnt / want_cnt / collect_cnt 是
+    商品详情接口的「累计快照」，不能按天求和（会双重计数）。
+
+    口径：
+    - TOP 榜：每个商品取最新快照的累计浏览/想要/收藏
+    - 趋势：每日新增浏览 = 相邻两次快照的差值（容错断档，可能为负=取消收藏）
     """
     from sqlalchemy import text
     from datetime import datetime, timedelta
 
     now = datetime.now()
     d7 = (now - timedelta(days=7)).strftime("%Y-%m-%d")
-    d14 = (now - timedelta(days=14)).strftime("%Y-%m-%d")
+    d15 = (now - timedelta(days=15)).strftime("%Y-%m-%d")
 
     owner_filter = ""
-    params: dict = {"d7": d7, "d14": d14}
+    params: dict = {"d15": d15}
     if owner_id is not None:
         owner_filter = "AND a.owner_id = :oid"
         params["oid"] = owner_id
 
-    top_rows = (
+    # 近15天全部快照（覆盖差值计算需要的前一天）
+    rows = (
         await session.execute(
             text(
                 f"""
                 SELECT s.item_id,
                        COALESCE(MAX(i.title), '') AS title,
-                       SUM(s.browse_cnt) AS browse,
-                       SUM(s.want_cnt) AS want,
-                       SUM(s.collect_cnt) AS collect
+                       s.stat_date,
+                       s.browse_cnt,
+                       s.want_cnt,
+                       s.collect_cnt
                 FROM xy_item_stats_daily s
-                LEFT JOIN xy_catalog_items i
-                       ON i.item_id = s.item_id
                 JOIN xy_accounts a ON a.account_id = s.account_id
-                WHERE s.stat_date >= :d7 {owner_filter}
-                GROUP BY s.item_id
-                ORDER BY browse DESC
-                LIMIT 10
+                LEFT JOIN xy_catalog_items i ON i.item_id = s.item_id
+                WHERE s.stat_date >= :d15 {owner_filter}
+                GROUP BY s.item_id, s.stat_date
+                ORDER BY s.item_id, s.stat_date
                 """
             ),
             params,
         )
     ).all()
 
-    trend_rows = (
-        await session.execute(
-            text(
-                f"""
-                SELECT s.stat_date AS d,
-                       SUM(s.browse_cnt) AS browse,
-                       SUM(s.want_cnt) AS want
-                FROM xy_item_stats_daily s
-                JOIN xy_accounts a ON a.account_id = s.account_id
-                WHERE s.stat_date >= :d14 {owner_filter}
-                GROUP BY s.stat_date
-                ORDER BY s.stat_date
-                """
-            ),
-            params,
-        )
-    ).all()
+    # 按 item 分组，计算最新快照 + 每日新增
+    by_item: dict[str, list] = {}
+    titles: dict[str, str] = {}
+    for r in rows:
+        by_item.setdefault(r.item_id, []).append(r)
+        if r.title:
+            titles[r.item_id] = r.title
 
-    return {
-        "top_items": [
-            {
-                "item_id": r.item_id,
-                "title": r.title or "(未知商品)",
-                "browse": int(r.browse or 0),
-                "want": int(r.want or 0),
-                "collect": int(r.collect or 0),
-            }
-            for r in top_rows
-        ],
-        "browse_trend": [
-            {"date": str(r.d)[5:], "browse": int(r.browse or 0), "want": int(r.want or 0)}
-            for r in trend_rows
-        ],
-    }
+    top_items = []
+    daily_delta: dict[str, dict[str, int]] = {}  # date -> {'browse':n,'want':n}
+
+    for iid, snaps in by_item.items():
+        snaps.sort(key=lambda x: x.stat_date)
+        latest = snaps[-1]
+        top_items.append({
+            "item_id": iid,
+            "title": titles.get(iid) or "(未知商品)",
+            "browse": int(latest.browse_cnt or 0),
+            "want": int(latest.want_cnt or 0),
+            "collect": int(latest.collect_cnt or 0),
+        })
+        prev = None
+        for sn in snaps:
+            d = str(sn.stat_date)
+            if prev is not None:
+                delta_b = int(sn.browse_cnt or 0) - int(prev.browse_cnt or 0)
+                delta_w = int(sn.want_cnt or 0) - int(prev.want_cnt or 0)
+                slot = daily_delta.setdefault(d, {"browse": 0, "want": 0})
+                slot["browse"] += delta_b
+                slot["want"] += delta_w
+            prev = sn
+
+    top_items.sort(key=lambda x: -x["browse"])
+    trend = [
+        {"date": d[5:], "browse": v["browse"], "want": v["want"]}
+        for d, v in sorted(daily_delta.items())
+    ]
+
+    return {"top_items": top_items[:10], "browse_trend": trend}
+
+
