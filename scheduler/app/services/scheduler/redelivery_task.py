@@ -385,6 +385,8 @@ class RedeliveryTask:
             "item_id": item_id,
             "buyer_id": buyer_id,
             "is_bargain": bool(is_bargain),
+            # 保留原发货方式（scheduled），避免被覆盖成 manual
+            "delivery_method": "scheduled",
         }
         try:
             client = get_http_client()
@@ -804,6 +806,15 @@ class RedeliveryTask:
             
             if not result.get("success"):
                 error_msg = result.get("message", "创建会话失败")
+                # 「WebSocket 未连接」是临时错误（重启/重连窗口期），
+                # 不写永久占位chat_id——账号重连后应允许重试；
+                # 订单本身有冷却机制（120s）防止频繁重试。
+                if "未连接" in error_msg:
+                    logger.warning(
+                        f"[定时补发货] 订单 {order.order_no} 账号 WebSocket 未连接（临时），"
+                        f"不写占位，下轮重试"
+                    )
+                    return False, f"创建会话失败: {error_msg}"
                 logger.warning(
                     f"[定时补发货] 订单 {order.order_no} 创建会话失败: {error_msg}，"
                     f"写入占位chat_id避免重复尝试"

@@ -51,6 +51,9 @@ class ConfirmNoLogisticsRequest(BaseModel):
     item_id: str
     buyer_id: str = ""
     is_bargain: bool = False
+    # 可选：不传则不修改订单已有的 delivery_method / delivery_content。
+    # 补确认发货场景必须传，否则会把原来的 auto/scheduled 覆盖成 manual。
+    delivery_method: str | None = None
 
 
 class CancelOrderRequest(BaseModel):
@@ -628,12 +631,25 @@ async def confirm_no_logistics(request: ConfirmNoLogisticsRequest):
         return {"success": False, "code": 400, "message": message, "data": result}
 
     async with async_session_maker() as session:
-        await OrderService(session).update_order_delivery_info(
-            request.order_no,
-            status="shipped",
-            delivery_method="manual",
-            delivery_content="无物流发货",
-        )
+        from sqlalchemy import update as _sa_update
+        from common.models.xy_order import XYOrder
+
+        if request.delivery_method:
+            # 调用方显式指定（补确认发货场景）：只更新状态+发货方式，保留已有发货内容
+            await session.execute(
+                _sa_update(XYOrder)
+                .where(XYOrder.order_no == request.order_no)
+                .values(status="shipped", delivery_method=request.delivery_method)
+            )
+        else:
+            # 老调用方（手动无物流发货）：保持原语义
+            await OrderService(session).update_order_delivery_info(
+                request.order_no,
+                status="shipped",
+                delivery_method="manual",
+                delivery_content="无物流发货",
+            )
+        await session.commit()
 
     return {"success": True, "code": 200, "message": "无物流发货成功", "data": result}
 
