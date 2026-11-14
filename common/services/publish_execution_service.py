@@ -117,7 +117,8 @@ async def _bind_material_card_after_publish(
     刻意不用 xy_cards.material_id：那列是早期按名称猜的回填，实测有错绑。
     守卫：商品已有任何卡券关联则直接跳过（出生已绑的不重复绑）。
     多卡命中：同一资源可出现在多个组合素材里（单科/整套/合集），命中多张属正常，
-    按"发货次数最多、编号最小"挑一张绑定，发货端内容等价。
+    按「源链接覆盖率 → 同id卡 → 卡内链接数（少者优先）→ 发货次数 → 编号」挑一张绑定，
+    保证合集/专项/单品素材各自绑到内容最贴身的卡。
     """
     if not material_id or not item_id:
         return {"card_bound": 0, "card_bind_message": ""}
@@ -185,17 +186,32 @@ async def _bind_material_card_after_publish(
             if len(card_ids) == 1:
                 card_id = card_ids[0]
             else:
-                ranked = (
-                    await fresh_session.execute(
-                        text(
-                            "SELECT id FROM xy_cards WHERE id IN (%s) "
-                            "ORDER BY delivery_count DESC, id ASC"
-                            % ",".join(str(c) for c in card_ids)
+                # 多卡命中按「源链接覆盖率」挑：包含素材源链接最多的卡优先；
+                # 同分选卡内链接更少的（最贴身，防止大合集卡截胡单品/专项素材）；
+                # 再同分按发货次数、编号。合集/专项/单品素材都能绑到内容最贴身的卡。
+                scored = []
+                for cid_ in card_ids:
+                    row = (
+                        await fresh_session.execute(
+                            text(
+                                "SELECT text_content, COALESCE(delivery_count,0) "
+                                "FROM xy_cards WHERE id = :i"
+                            ),
+                            {"i": cid_},
                         )
-                    )
-                ).all()
-                card_id = int(ranked[0][0])
-                picked_note = f"该素材有 {len(card_ids)} 张卡券，已选 #{card_id}（发货次数最多、编号最小）"
+                    ).first()
+                    txt_ = str(row[0] or "") if row else ""
+                    dc_ = int(row[1] or 0) if row else 0
+                    cov_ = sum(1 for pw in pwds if pw in txt_)
+                    # 同id卡优先：素材与卡券成对建的（如 169↔169），直接命中
+                    same_ = 1 if cid_ == int(material_id) else 0
+                    scored.append((cov_, same_, -txt_.count("/s/"), dc_, -cid_, cid_))
+                scored.sort(reverse=True)
+                card_id = int(scored[0][5])
+                picked_note = (
+                    f"该素材有 {len(card_ids)} 张卡券，已选 #{card_id}"
+                    f"（源链接覆盖 {scored[0][0]}/{len(pwds)}、最贴身）"
+                )
             matcher = CardMatcher(fresh_session)
             res = await matcher.batch_bind_cards_to_items(
                 user_id=user_id,
