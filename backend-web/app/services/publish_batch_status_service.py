@@ -22,7 +22,15 @@ class PublishBatchStatusService:
     _ttl_seconds = 24 * 60 * 60
 
     @classmethod
-    async def init_batch(cls, batch_id: str, account_ids: list[str], material_count: int) -> None:
+    async def init_batch(
+        cls,
+        batch_id: str,
+        account_ids: list[str],
+        material_count: int,
+        batch_size: int = 0,
+        rest_seconds: int = 0,
+        item_interval_seconds: int = 0,
+    ) -> None:
         unique_account_ids = list(dict.fromkeys(account_ids))
         accounts = {
             account_id: {
@@ -42,7 +50,22 @@ class PublishBatchStatusService:
                 "material_count": material_count,
                 "accounts": accounts,
                 "last_access": time.time(),
+                # 批次节奏参数与开始时间（供前端展示预计总时长/下条倒计时）
+                "started_at": time.time(),
+                "batch_size": int(batch_size or 0),
+                "rest_seconds": int(rest_seconds or 0),
+                "item_interval_seconds": int(item_interval_seconds or 0),
             }
+
+    @classmethod
+    async def mark_wait(cls, batch_id: str, seconds: int, reason: str = "item") -> None:
+        """记录下一次发布开始时刻（单条间隔/批间冷却打点）"""
+        async with cls._lock:
+            snap = cls._cache.get(batch_id)
+            if snap is not None:
+                snap["next_wait_seconds"] = int(seconds)
+                snap["wait_started_at"] = time.time()
+                snap["wait_reason"] = reason
 
     @classmethod
     async def mark_account_sync_running(cls, batch_id: str, account_id: str) -> None:

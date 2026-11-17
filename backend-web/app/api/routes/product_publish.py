@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
+import time
 import uuid
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Query, UploadFile
@@ -288,6 +289,9 @@ async def publish_batch(
         batch_id=batch_id,
         account_ids=req.account_ids,
         material_count=len(materials),
+        batch_size=req.batch_size,
+        rest_seconds=req.rest_seconds,
+        item_interval_seconds=req.item_interval_seconds,
     )
 
     # 创建后台任务
@@ -510,6 +514,32 @@ async def get_batch_status(
         for account_status in account_statuses
     ) if account_statuses else True
 
+    # 批次节奏信息：预计总时长 / 已用时 / 下条发布倒计时
+    from datetime import datetime as _dt2
+    _snap = batch_snapshot or {}
+    _started = _snap.get("started_at")
+    _ii = int(_snap.get("item_interval_seconds") or 0)
+    _rs = int(_snap.get("rest_seconds") or 0)
+    _bs = int(_snap.get("batch_size") or 0)
+    _batch_seconds: int | None = None
+    if _started:
+        _elapsed = int(time.time() - float(_started))
+        # 预计总时长 = 单条间隔*(N-1) + 批间冷却*冷却次数 + 单条发布耗时估约
+        _n = max(total - 1, 0)
+        _rest_times = (max(total - 1, 0) // _bs) if (_bs > 0 and _rs > 0) else 0
+        _batch_seconds = _ii * _n + _rs * _rest_times
+
+    _is_finished = total > 0 and (publishing + pending) == 0
+    _next_wait: int | None = None
+    _wait_reason: str | None = None
+    _ws = _snap.get("wait_started_at")
+    if not _is_finished and _ws:
+        _wsec = int(_snap.get("next_wait_seconds") or 0)
+        _remain = _wsec - int(time.time() - float(_ws))
+        if _remain > 0:
+            _next_wait = _remain
+            _wait_reason = str(_snap.get("wait_reason") or "item")
+
     return ApiResponse(
         success=True,
         message="查询成功",
@@ -518,6 +548,13 @@ async def get_batch_status(
             "total": total,
             "success": success,
             "failed": failed,
+            "started_at": _started,
+            "elapsed_seconds": int(time.time() - float(_started)) if _started else None,
+            "est_total_seconds": _batch_seconds,
+            "item_interval_seconds": _ii or None,
+            "rest_seconds": _rs or None,
+            "next_wait_seconds": _next_wait,
+            "next_wait_reason": _wait_reason,
             "publishing": publishing,
             "pending": pending,
             "finished": total > 0 and (publishing + pending) == 0 and sync_finished,

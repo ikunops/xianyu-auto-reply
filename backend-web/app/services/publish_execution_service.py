@@ -413,8 +413,19 @@ class PublishExecutorService:
                                     f"批量发布: 单条间隔等待 {per_item_wait}s "
                                     f"（已发 {idx + 1}/{len(materials)}）"
                                 )
+                            try:
+                                from app.services.publish_batch_status_service import PublishBatchStatusService as _SVC
+                                if per_item_wait >= 5:
+                                    await _SVC.mark_wait(batch_id, per_item_wait, "item")
+                            except Exception:
+                                pass
                             await asyncio.sleep(per_item_wait)
                         if idx in rest_after and rest_seconds > 0:
+                            try:
+                                from app.services.publish_batch_status_service import PublishBatchStatusService as _SVC
+                                await _SVC.mark_wait(batch_id, rest_seconds, "rest")
+                            except Exception:
+                                pass
                             logger.info(
                                 f"批量发布: 已发 {idx + 1}/{len(materials)} 条，批间冷却 {rest_seconds}s"
                             )

@@ -34,6 +34,11 @@ interface BatchProgress {
     elapsed_seconds: number | null
   } | null
   failures?: { account_id: string; title: string; error_message: string; at?: string; stage?: string; stage_at?: string }[]
+  started_at?: number | null
+  elapsed_seconds?: number | null
+  est_total_seconds?: number | null
+  next_wait_seconds?: number | null
+  next_wait_reason?: 'item' | 'rest' | null
 }
 
 const STAGE_LABELS: Record<string, string> = {
@@ -266,8 +271,45 @@ export function BatchPublish() {
   const currentStageIndex = progress?.current
     ? STAGES.findIndex(s => s.key === progress.current!.stage)
     : -1
-  const fmtDur = (sec: number) => (sec >= 60 ? `${Math.floor(sec / 60)}分${sec % 60}秒` : `${sec}秒`)
+  const fmtDur = (sec: number) => {
+    if (sec >= 3600) {
+      const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60)
+      return `${h}小时${m}分${sec % 60}秒`
+    }
+    return sec >= 60 ? `${Math.floor(sec / 60)}分${sec % 60}秒` : `${sec}秒`
+  }
   const isDisabled = submitting || total === 0 || (progress !== null && !progress.finished)
+
+  // 预计总时长（发前静态估算）：单条间隔×(N-1) + 批间冷却×冷却次数；不含单条发布本身耗时
+  const estTotalSeconds = (() => {
+    if (total <= 0) return 0
+    const n = Math.max(total - 1, 0)
+    const restTimes = batchSize > 0 && restSeconds > 0 ? Math.floor(n / batchSize) : 0
+    return itemIntervalSeconds * n + restSeconds * restTimes
+  })()
+
+  // 下条发布倒计时：以接口返回 next_wait_seconds + 本地接收时刻为基点逐秒递减，下次轮询校正
+  const [waitLeft, setWaitLeft] = useState<number | null>(null)
+  const waitBaseRef = useRef<{ serverLeft: number; at: number } | null>(null)
+  useEffect(() => {
+    if (progress?.next_wait_seconds != null && progress.next_wait_seconds > 0) {
+      waitBaseRef.current = { serverLeft: progress.next_wait_seconds, at: Date.now() }
+      setWaitLeft(progress.next_wait_seconds)
+    } else if (progress?.finished || progress?.next_wait_seconds === null) {
+      waitBaseRef.current = null
+      setWaitLeft(null)
+    }
+  }, [progress?.next_wait_seconds, progress?.finished])
+  useEffect(() => {
+    if (waitBaseRef.current == null) return
+    const t = setInterval(() => {
+      const b = waitBaseRef.current
+      if (!b) return
+      const left = b.serverLeft - Math.floor((Date.now() - b.at) / 1000)
+      setWaitLeft(left > 0 ? left : 0)
+    }, 1000)
+    return () => clearInterval(t)
+  }, [waitBaseRef.current?.at])
 
   return (
     <div className="space-y-3 sm:space-y-4">
@@ -434,6 +476,12 @@ export function BatchPublish() {
           />
           <span>秒</span>
         </label>
+        {total > 0 && !(progress !== null && !progress.finished) && estTotalSeconds > 0 && (
+          <span className="text-xs text-slate-500 dark:text-slate-400 self-center whitespace-nowrap">
+            预计总时长约 <b className="text-blue-600 dark:text-blue-400">{fmtDur(estTotalSeconds)}</b>
+            <span className="ml-1 opacity-75">（不含单条发布耗时）</span>
+          </span>
+        )}
         <button className="btn-ios-primary min-w-48" disabled={isDisabled} onClick={handleSubmit}>
           {submitting
             ? <><Loader2 className="w-4 h-4 animate-spin" />提交中...</>
@@ -454,9 +502,28 @@ export function BatchPublish() {
         <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="vben-card">
           <div className="vben-card-header">
             <h2 className="vben-card-title"><Layers className="w-4 h-4" />发布进度</h2>
-            {progress.finished
-              ? <span className="badge-success">已完成</span>
-              : <Loader2 className="w-4 h-4 animate-spin text-blue-500" />}
+            <div className="ml-auto flex items-center gap-3 text-xs">
+              {progress.est_total_seconds != null && progress.est_total_seconds > 0 && (
+                <span className="text-slate-500 dark:text-slate-400">
+                  预计 {fmtDur(progress.est_total_seconds)}
+                </span>
+              )}
+              {progress.elapsed_seconds != null && !progress.finished && (
+                <span className="text-slate-500 dark:text-slate-400">
+                  已用时 <b className="text-slate-700 dark:text-slate-200">{fmtDur(progress.elapsed_seconds)}</b>
+                </span>
+              )}
+              {waitLeft != null && waitLeft > 0 && !progress.finished && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-700">
+                  <Clock className="w-3.5 h-3.5" />
+                  下条发布 {waitLeft > 60 ? `${Math.floor(waitLeft / 60)}分${waitLeft % 60}秒` : `${waitLeft}秒`}后
+                  {progress.next_wait_reason === 'rest' && '（批间冷却）'}
+                </span>
+              )}
+              {progress.finished
+                ? <span className="badge-success">已完成</span>
+                : <Loader2 className="w-4 h-4 animate-spin text-blue-500" />}
+            </div>
           </div>
           <div className="vben-card-body">
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
