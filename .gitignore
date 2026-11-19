@@ -283,3 +283,4 @@ docker-compose.yml.bak*
 # 运行期资源（课程截图等）与 vendor 依赖，不入库
 /vendor/
 static/
+frontend/.npm_cache/
