@@ -51,6 +51,7 @@ class MaterialCreateRequest(BaseModel):
     brand: Optional[str] = Field(None, max_length=100, description="品牌")
     condition: str = Field("全新", description="成色")
     remark: Optional[str] = Field(None, max_length=500, description="备注（内部使用）")
+    group_key: Optional[str] = Field(None, max_length=64, description="素材组标识（同组=同一卡券的变体）")
     stock: int = Field(9999, ge=1, le=999999, description="库存（上架数量）")
     spec_name: Optional[str] = Field("份数", max_length=32, description="规格名（闲鱼库存需挂在规格上）")
     spec_value: Optional[str] = Field("1份", max_length=64, description="规格值")
@@ -73,6 +74,7 @@ class MaterialUpdateRequest(BaseModel):
     stock: Optional[int] = Field(None, ge=1, le=999999, description="库存（上架数量）")
     spec_name: Optional[str] = Field(None, max_length=32)
     spec_value: Optional[str] = Field(None, max_length=64)
+    group_key: Optional[str] = Field(None, max_length=64)
 
 
 class PublishSingleRequest(BaseModel):
@@ -107,6 +109,10 @@ class BatchPublishRequest(BaseModel):
     batch_size: int = Field(0, ge=0, description="每批发布条数，0=不分批")
     rest_seconds: int = Field(0, ge=0, description="批间冷却秒数（每发满一批后休息）")
     item_interval_seconds: int = Field(0, ge=0, description="单条间隔秒数（每条发布完成后等待，按条生效）")
+    publish_mode: str = Field("matrix", description="matrix=全账号×全素材(默认)；group=素材组按账号分配")
+    account_material_map: Optional[Dict[str, List[int]]] = Field(
+        None, description="组模式分配：{account_id: [material_id,...]}，publish_mode=group 时必传"
+    )
 
 
 # ==================== 素材库接口 ====================
@@ -158,6 +164,181 @@ async def list_materials(
         for m in data["list"]:
             m["username"] = name_map.get(m["user_id"], "未知用户")
     return ApiResponse(success=True, message="查询成功", data=data)
+
+
+class GenerateGroupRequest(BaseModel):
+    """从基准素材生成组变体"""
+    base_material_id: int = Field(..., description="基准素材ID")
+    variants: List[dict] = Field(
+        ..., min_length=1, max_length=9,
+        description='变体列表，每项 {"title_suffix": "标题尾缀", "price": 5.9, "remark": "备注"}',
+    )
+
+
+@router.get("/materials/group/{group_key}/preview", response_model=ApiResponse)
+async def preview_group_assign(
+    group_key: str,
+    current_user: User = Depends(get_current_active_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> Dict[str, Any]:
+    """素材组分配预览：组内变体 × 全部账号的在售/发布状态 + 默认分配建议
+
+    在售判定用商品目录（下架后可安全复用变体），发布记录仅作展示。
+    默认分配：每账号取一个「未在售」变体，优先取从未发布过的；不够分返回 shortage。
+    """
+    from sqlalchemy import select, func
+    from common.models.product_material import ProductMaterial as M
+    from common.models.xy_catalog_item import XYCatalogItem
+    from common.models.xy_account import XYAccount
+
+    query_user_id = None if _is_admin(current_user) else current_user.id
+
+    # 组内变体
+    stmt = select(M).where(M.group_key == group_key)
+    if query_user_id is not None:
+        stmt = stmt.where(M.user_id == query_user_id)
+    variants = (await session.execute(stmt.order_by(M.id))).scalars().all()
+    if not variants:
+        return ApiResponse(success=False, message=f"组 {group_key} 不存在或没有素材")
+    variant_ids = [m.id for m in variants]
+
+    # 全部账号（本人名下）
+    acc_stmt = select(XYAccount).order_by(XYAccount.id)
+    accounts = (await session.execute(acc_stmt)).scalars().all()
+
+    # 在售矩阵：catalog_items(列account_id=account_pk) JOIN xy_accounts 拿账号字符串ID，
+    # 商品目录不记 material_id，用标题精确匹配变体标题判定“该账号在售该变体”
+    titles = [m.title for m in variants]
+    onsale_rows = (
+        await session.execute(
+            select(XYAccount.account_id, XYCatalogItem.title)
+            .join(XYAccount, XYAccount.id == XYCatalogItem.account_pk)
+            .where(XYCatalogItem.title.in_(titles))
+        )
+    ).all()
+    onsale = {(r[0], r[1]) for r in onsale_rows}
+
+    # 发布记录矩阵（辅助展示）
+    from common.models.publish_log import PublishLog
+    pub_rows = (
+        await session.execute(
+            select(PublishLog.account_id, PublishLog.title)
+            .where(
+                PublishLog.title.in_(titles),
+                PublishLog.status == "success",
+            )
+        )
+    ).all()
+    published = {(r.account_id, r.title) for r in pub_rows}
+
+    acc_list = [
+        {
+            "account_id": a.account_id,
+            "account_name": (a.display_name or a.account_id),
+        }
+        for a in accounts
+    ]
+    variants_out = [
+        {
+            "id": m.id,
+            "title": m.title,
+            "price": float(m.price) if m.price is not None else 0,
+            "images": m.images or [],
+            "remark": m.remark,
+        }
+        for m in variants
+    ]
+
+    # 在售/发布状态矩阵 + 默认分配
+    matrix = {}
+    used_variants = set()
+    for a in acc_list:
+        aid = a["account_id"]
+        row = {}
+        for v in variants_out:
+            row[str(v["id"])] = {
+                "onsale": (aid, v["title"]) in onsale,
+                "published": (aid, v["title"]) in published,
+            }
+        matrix[aid] = row
+
+    assignment = {}
+    for a in acc_list:
+        aid = a["account_id"]
+        pick = None
+        # 优先：未在售 且 未发布过
+        for v in variants_out:
+            if str(v["id"]) not in used_variants and not matrix[aid][str(v["id"])]["onsale"] \
+                    and not matrix[aid][str(v["id"])]["published"]:
+                pick = v["id"]
+                break
+        # 次选：未在售（发过但已下架，可复用）
+        if pick is None:
+            for v in variants_out:
+                if str(v["id"]) not in used_variants and not matrix[aid][str(v["id"])]["onsale"]:
+                    pick = v["id"]
+                    break
+        if pick is not None:
+            used_variants.add(str(pick))
+            assignment[aid] = pick
+
+    shortage = len(acc_list) - len(assignment)
+    return ApiResponse(success=True, message="查询成功", data={
+        "group_key": group_key,
+        "variants": variants_out,
+        "accounts": acc_list,
+        "matrix": matrix,
+        "assignment": {k: {"material_id": v,
+                            "material_title": next((x["title"] for x in variants_out if x["id"] == v), "")}
+                       for k, v in assignment.items()},
+        "shortage": max(shortage, 0),
+    })
+
+
+@router.post("/materials/group/{group_key}/generate", response_model=ApiResponse)
+async def generate_group_variants(
+    group_key: str,
+    req: GenerateGroupRequest,
+    current_user: User = Depends(get_current_active_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> Dict[str, Any]:
+    """从基准素材批量生成组变体（复制标题/描述/图片，套用变体的标题尾缀与价格，group_key 打标）"""
+    svc = ProductMaterialService(session)
+    base = await svc.get(req.base_material_id, None if _is_admin(current_user) else current_user.id)
+    if not base:
+        return ApiResponse(success=False, message="基准素材不存在或无权访问")
+
+    created = []
+    for v in req.variants:
+        suffix = (v.get("title_suffix") or "").strip()
+        title = (base.title + " " + suffix).strip()[:200]
+        price = float(v.get("price") or base.price)
+        material = await svc.create(current_user.id, {
+            "title": title,
+            "description": base.description,
+            "price": price,
+            "original_price": base.original_price,
+            "category": base.category,
+            "images": base.images,
+            "delivery_method": base.delivery_method,
+            "postage": base.postage,
+            "address": base.address,
+            "brand": base.brand,
+            "condition": base.condition,
+            "remark": v.get("remark") or (base.remark or ""),
+            "stock": base.stock,
+            "spec_name": base.spec_name,
+            "spec_value": base.spec_value,
+            "group_key": group_key,
+        })
+        created.append({"id": material.id, "title": material.title, "price": float(material.price)})
+
+    # 基准素材本身也归入组
+    if base.group_key != group_key:
+        await svc.update(base.id, None if _is_admin(current_user) else current_user.id,
+                         {"group_key": group_key})
+    return ApiResponse(success=True, message=f"已生成 {len(created)} 个变体并编入组 {group_key}",
+                       data={"created": created, "group_key": group_key})
 
 
 class BatchDeleteRequest(BaseModel):
@@ -284,6 +465,23 @@ async def publish_batch(
     if not materials:
         return ApiResponse(success=False, message="没有找到有效的素材")
 
+    # 组模式：校验映射合法性并组装 {account_id: [material_dict]}
+    amap_dicts: Dict[str, List[dict]] | None = None
+    if req.publish_mode == "group":
+        if not req.account_material_map:
+            return ApiResponse(success=False, message="组模式必须传 account_material_map")
+        mat_by_id = {m["id"]: m for m in materials}
+        amap_dicts = {}
+        for acc_id, mids in req.account_material_map.items():
+            if acc_id not in req.account_ids:
+                return ApiResponse(success=False, message=f"映射中的账号 {acc_id} 不在 account_ids 里")
+            missing = [mid for mid in mids if mid not in mat_by_id]
+            if missing:
+                return ApiResponse(success=False, message=f"素材 {missing} 不在 material_ids 里")
+            amap_dicts[acc_id] = [mat_by_id[mid] for mid in mids]
+        if sum(len(v) for v in amap_dicts.values()) == 0:
+            return ApiResponse(success=False, message="组模式分配为空，没有可发布的任务")
+
     batch_id = str(uuid.uuid4())
     await PublishBatchStatusService.init_batch(
         batch_id=batch_id,
@@ -304,6 +502,7 @@ async def publish_batch(
         batch_size=req.batch_size,
         rest_seconds=req.rest_seconds,
         item_interval_seconds=req.item_interval_seconds,
+        account_material_map=amap_dicts,
     )
 
     return ApiResponse(
@@ -688,6 +887,7 @@ async def _run_batch_publish_background(
     batch_size: int = 0,
     rest_seconds: int = 0,
     item_interval_seconds: int = 0,
+    account_material_map: Dict[str, List[dict]] | None = None,
 ) -> None:
     """后台异步执行批量发布任务"""
     from common.db.session import async_session_maker
@@ -706,6 +906,7 @@ async def _run_batch_publish_background(
                 batch_size=batch_size,
                 rest_seconds=rest_seconds,
                 item_interval_seconds=item_interval_seconds,
+                account_material_map=account_material_map,
             )
         except Exception as e:
             logger.error(f"批量发布后台任务异常: {e}\n{traceback.format_exc()}")

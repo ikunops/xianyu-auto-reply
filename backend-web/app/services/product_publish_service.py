@@ -144,6 +144,7 @@ class ProductMaterialService:
             brand=data.get("brand"),
             condition=data.get("condition", "全新"),
             remark=data.get("remark"),
+            group_key=data.get("group_key"),
             stock=_coerce_stock(data.get("stock")),
             spec_name=(data.get("spec_name") or "份数"),
             spec_value=(data.get("spec_value") or "1份"),
@@ -241,7 +242,7 @@ class ProductMaterialService:
         updatable = [
             "title", "description", "price", "original_price", "category",
             "images", "delivery_method", "postage", "address", "brand",
-            "condition", "remark",
+            "condition", "remark", "group_key",
             # 库存/规格：素材库编辑里填的值必须真正落库，否则发布器读到的永远是默认值
             "stock", "spec_name", "spec_value",
         ]
@@ -309,6 +310,7 @@ def _material_to_dict(m: ProductMaterial, published_accounts: list[str] = None,
         "brand": m.brand,
         "condition": m.condition,
         "remark": m.remark,
+        "group_key": getattr(m, "group_key", None),
         "created_at": safe_isoformat(m.created_at),
         "updated_at": safe_isoformat(m.updated_at),
         "published_accounts": published_accounts or [],

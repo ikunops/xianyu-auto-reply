@@ -236,6 +236,7 @@ class PublishExecutorService:
         batch_size: int = 0,
         rest_seconds: int = 0,
         item_interval_seconds: int = 0,
+        account_material_map: Dict[str, List[dict]] = None,
     ) -> Dict[str, Any]:
         """批量发布（多账号×多商品，每账号复用同一浏览器实例）
 
@@ -243,13 +244,21 @@ class PublishExecutorService:
         batch_size>0 时每发完 N 条额外休息 rest_seconds 秒。
         注意：rest_seconds 只在“发满一批”时触发，商品数不足一批时不会生效，
         需要逐条控制节奏请用 item_interval_seconds。
+
+        account_material_map（素材组模式）：{account_id: [material_dict, ...]}——
+        每个账号只发布映射到的素材（每账号一个不同变体）。不传则保持旧的
+        全账号 × 全素材 笛卡尔积。
         """
         if not batch_id:
             batch_id = str(uuid.uuid4())
         log_svc = PublishLogService(self.session)
         address_svc = PublishAddressService(self.session)
 
-        total = len(account_ids) * len(materials)
+        amap = account_material_map or {}
+        if amap:
+            total = sum(len(amap.get(a, [])) for a in account_ids)
+        else:
+            total = len(account_ids) * len(materials)
         success_count = 0
         failed_count = 0
         card_bound_count = 0
@@ -288,13 +297,18 @@ class PublishExecutorService:
             account_success_count = 0
             queue_state = await address_svc.build_queue_state(account_id)
             publisher = create_xianyu_publisher(static_root=STATIC_ROOT)
-            chunk_size = batch_size if batch_size and batch_size > 0 else len(materials)
+            # 组模式：该账号只发映射到的素材；否则发全部
+            account_materials = amap.get(account_id, materials) if amap else materials
+            if amap and not account_materials:
+                logger.warning(f"账号 {account_id} 在组模式下没有分配到素材，跳过")
+                continue
+            chunk_size = batch_size if batch_size and batch_size > 0 else len(account_materials)
             rest_after = {
-                i for i in range(len(materials))
-                if (i + 1) % chunk_size == 0 and (i + 1) < len(materials)
+                i for i in range(len(account_materials))
+                if (i + 1) % chunk_size == 0 and (i + 1) < len(account_materials)
             }
             try:
-                for idx, material in enumerate(materials):
+                for idx, material in enumerate(account_materials):
                     try:
                         resolved_address = await address_svc.resolve_publish_address(account_id, material, queue_state)
                     except ValueError as address_error:
