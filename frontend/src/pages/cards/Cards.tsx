@@ -220,7 +220,7 @@ export function Cards() {
     setGenBaseMaterialId(null)
     setGenCardFilter('')
     try {
-      const res = await fetch('/api/v1/product-publish/materials?page=1&page_size=200', {
+      const res = await fetch('/api/v1/product-publish/materials?page=1&page_size=1000', {
         headers: { Authorization: 'Bearer ' + token },
       })
       const j = await res.json()
