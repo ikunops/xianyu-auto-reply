@@ -47,6 +47,7 @@ export interface ProductMaterial {
   updated_at: string
   published_accounts?: string[]
   sources?: MaterialSource[]
+  group_key?: string | null
 }
 
 export interface MaterialCreateParams {
@@ -245,6 +246,8 @@ export const publishBatch = (params: {
   batch_size?: number
   rest_seconds?: number
   item_interval_seconds?: number
+  publish_mode?: 'matrix' | 'group'
+  account_material_map?: Record<string, number[]>
 }): Promise<PublishBatchResponse> => post(`${PREFIX}/publish/batch`, params)
 
 /** 查询批量发布任务状态 */
@@ -284,4 +287,43 @@ export const getPublishLogs = (
 
 export const clearPublishLogs = async (): Promise<{ success: boolean; message: string }> => {
   return del<{ success: boolean; message: string }>(`${PREFIX}/logs/clear`)
+}
+
+// ==================== 素材组（一卡多素材变体） ====================
+
+export interface GroupPreviewVariant {
+  id: number
+  title: string
+  price: number
+  images: string[]
+  remark: string | null
+}
+export interface GroupPreviewAccount {
+  account_id: string
+  account_name: string
+}
+export interface GroupPreviewData {
+  group_key: string
+  variants: GroupPreviewVariant[]
+  accounts: GroupPreviewAccount[]
+  matrix: Record<string, Record<string, { onsale: boolean; published: boolean }>>
+  assignment: Record<string, { material_id: number; material_title: string }>
+  shortage: number
+}
+
+/** 素材组分配预览：变体×账号的在售/发布状态 + 默认分配建议 */
+export const previewGroupAssign = (groupKey: string): Promise<{ success: boolean; message: string; data?: GroupPreviewData }> =>
+  get(`${PREFIX}/materials/group/${groupKey}/preview`)
+
+/** 从基准素材生成组变体（复制内容套用尾缀/价格，编入组） */
+export const generateGroupVariants = (
+  groupKey: string,
+  params: { base_material_id: number; variants: { title_suffix?: string; price?: number; remark?: string }[] }
+): Promise<{ success: boolean; message: string; data?: { created: { id: number; title: string; price: number }[]; group_key: string } }> =>
+  post(`${PREFIX}/materials/group/${groupKey}/generate`, params)
+
+/** 批量发布请求的组模式字段（publish_mode + account_material_map） */
+export interface GroupPublishParams {
+  publish_mode?: 'matrix' | 'group'
+  account_material_map?: Record<string, number[]>
 }
