@@ -216,6 +216,11 @@ export function Cards() {
     { key: 'f3', label: 'F3 放射居中' },
     { key: 'f4', label: 'F4 黑金反色' },
     { key: 'f', label: 'F 斜切拼色' },
+    { key: 'a', label: 'A 玄青鎏金' },
+    { key: 'b', label: 'B 网盘清单' },
+    { key: 'c', label: 'C 卡通贴纸' },
+    { key: 'd', label: 'D 笔记手账' },
+    { key: 'e', label: 'E 杂志极简' },
   ]
 
   const openGenModal = () => {
@@ -703,24 +708,27 @@ export function Cards() {
       {/* 生成多素材弹窗 */}
       {genModalOpen && (
         <div className="modal-overlay" onClick={() => setGenModalOpen(false)}>
-          <div className="modal-content max-w-3xl" onClick={e => e.stopPropagation()}>
-            <div className="flex items-center justify-between mb-2">
+          <div className="modal-content !max-w-4xl" onClick={e => e.stopPropagation()}>
+            {/* 固定头部 */}
+            <div className="flex items-center justify-between px-5 pt-4 pb-3 border-b border-slate-200 dark:border-slate-700 flex-shrink-0">
               <h2 className="modal-title">生成多素材（一卡多变体）</h2>
-              <button className="text-slate-400 hover:text-slate-600" onClick={() => setGenModalOpen(false)}>✕</button>
+              <button className="text-slate-400 hover:text-slate-600 text-lg leading-none" onClick={() => setGenModalOpen(false)}>✕</button>
             </div>
-            <p className="text-xs text-slate-500 mb-3">
-              从选中卡券的文案里解析课程内容（名称/节数/链接），按所选模板自动渲染不同样式的商品图，
-              生成带不同价格的变体素材编入同一组；批量发布里用「按组分发」，每个账号自动上架没发过的变体。
+
+            {/* 说明（完整显示） */}
+            <p className="px-5 pt-3 text-xs leading-relaxed text-slate-500 dark:text-slate-400 flex-shrink-0">
+              从选中卡券的文案里解析课程内容（名称/节数/链接），按所选模板自动渲染不同样式的商品图，生成带不同价格的变体素材编入同一组；批量发布里用「按组分发」，每个账号自动上架没发过的变体。
             </p>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {/* 左：卡券多选列表 */}
-              <div className="flex flex-col border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden">
-                <div className="px-3 py-2 bg-slate-50 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700">
+            {/* 可滚动内容区 */}
+            <div className="flex-1 min-h-0 overflow-hidden px-5 py-4 grid grid-cols-1 md:grid-cols-2 gap-4">
+              {/* 左：卡券多选 */}
+              <div className="flex flex-col min-h-0 border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden">
+                <div className="px-3 py-2.5 bg-slate-50 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 flex-shrink-0">
                   <div className="flex items-center justify-between mb-2">
                     <span className="text-sm font-semibold text-slate-700 dark:text-slate-200">选择卡券</span>
                     <button
-                      className="text-xs text-blue-500 hover:underline"
+                      className="text-xs text-blue-500 hover:underline disabled:opacity-40"
                       onClick={toggleGenAll}
                       disabled={genFilteredCards.length === 0}
                     >
@@ -738,100 +746,110 @@ export function Cards() {
                     />
                   </div>
                 </div>
-                <div className="max-h-72 overflow-y-auto">
+                <div className="flex-1 overflow-y-auto">
                   {genFilteredCards.length === 0 && (
-                    <p className="text-sm text-slate-400 text-center py-6">没有匹配的卡券</p>
+                    <p className="text-sm text-slate-400 text-center py-8">没有匹配的卡券</p>
                   )}
-                  {genFilteredCards.filter(c => c.id != null).map(c => (
+                  {genFilteredCards.map(c => (
                     <label
                       key={c.id}
-                      className="flex items-center gap-2.5 px-3 py-2 border-b border-slate-100 dark:border-slate-800 last:border-0 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/60"
+                      className="flex items-start gap-2.5 px-3 py-2.5 border-b border-slate-100 dark:border-slate-800 last:border-0 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/60"
                     >
                       <input
                         type="checkbox"
-                        className="accent-purple-500"
+                        className="accent-purple-500 mt-0.5"
                         checked={genSelected.has(c.id)}
                         onChange={() => toggleGenCard(c.id)}
                       />
                       <span className="flex-1 min-w-0">
-                        <span className="block text-sm text-slate-700 dark:text-slate-200 truncate">{c.name}</span>
-                        {c.description && <span className="block text-xs text-slate-400 truncate">{c.description.slice(0, 40)}</span>}
+                        <span className="block text-sm leading-snug text-slate-700 dark:text-slate-200 break-all">{c.name}</span>
+                        {c.description && <span className="block text-xs text-slate-400 truncate mt-0.5">{c.description.slice(0, 42)}</span>}
                       </span>
-                      <span className="text-xs text-slate-400 flex-none">#{c.id}</span>
+                      <span className="text-xs text-slate-400 flex-none mt-0.5">#{c.id}</span>
                     </label>
                   ))}
                 </div>
-                <div className="px-3 py-2 bg-slate-50 dark:bg-slate-800 border-t border-slate-200 dark:border-slate-700 text-xs text-slate-500">
+                <div className="px-3 py-2 bg-slate-50 dark:bg-slate-800 border-t border-slate-200 dark:border-slate-700 text-xs text-slate-500 flex-shrink-0">
                   已选 <b className="text-purple-600">{genSelected.size}</b> 张
                 </div>
               </div>
 
-              {/* 右：基准素材 + 变体列表 */}
-              <div className="flex flex-col gap-3">
-                <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <span className="text-sm font-semibold text-slate-700 dark:text-slate-200">变体列表</span>
-                    <button
-                      className="text-xs text-blue-500 hover:underline"
-                      onClick={() => setGenVariants([...genVariants, { template: 'f2', title_suffix: '', price: '', remark: '' }])}
-                      disabled={genVariants.length >= 9}
-                    >
-                      + 添加变体
-                    </button>
-                  </div>
-                  <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
-                    {genVariants.map((v, i) => (
-                      <div key={i} className="border border-slate-200 dark:border-slate-700 rounded-lg p-2.5">
-                        <div className="flex items-center justify-between mb-1.5">
-                          <span className="text-xs text-slate-400">变体 {i + 1}</span>
-                          <button
-                            className="text-xs text-slate-400 hover:text-red-500"
-                            onClick={() => setGenVariants(genVariants.filter((_, j) => j !== i))}
-                            disabled={genVariants.length <= 1}
-                          >移除</button>
-                        </div>
+              {/* 右：变体配置 */}
+              <div className="flex flex-col min-h-0">
+                <div className="flex items-center justify-between mb-2 flex-shrink-0">
+                  <span className="text-sm font-semibold text-slate-700 dark:text-slate-200">变体列表</span>
+                  <button
+                    className="text-xs text-blue-500 hover:underline disabled:opacity-40"
+                    onClick={() => setGenVariants([...genVariants, { template: 'f2', title_suffix: '', price: '', remark: '' }])}
+                    disabled={genVariants.length >= 9}
+                  >
+                    + 添加变体
+                  </button>
+                </div>
+                <div className="flex-1 min-h-0 overflow-y-auto space-y-3 pr-1">
+                  {genVariants.map((v, i) => (
+                    <div key={i} className="border border-slate-200 dark:border-slate-700 rounded-xl p-3 bg-slate-50/50 dark:bg-slate-800/40">
+                      <div className="flex items-center justify-between mb-2">
+                        <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">变体 {i + 1}</span>
+                        <button
+                          className="text-xs text-slate-400 hover:text-red-500 disabled:opacity-40"
+                          onClick={() => setGenVariants(genVariants.filter((_, j) => j !== i))}
+                          disabled={genVariants.length <= 1}
+                        >移除</button>
+                      </div>
+                      <label className="block mb-2">
+                        <span className="text-xs text-slate-500 dark:text-slate-400">图片模板</span>
                         <select
-                          className="input-ios !py-1.5 mb-1.5 w-full text-sm"
+                          className="input-ios !py-1.5 mt-1 w-full text-sm"
                           value={v.template}
                           onChange={e => setGenVariants(genVariants.map((x, j) => j === i ? { ...x, template: e.target.value } : x))}
                         >
                           {GEN_TEMPLATES.map(t => <option key={t.key} value={t.key}>{t.label}</option>)}
                         </select>
+                      </label>
+                      <label className="block mb-2">
+                        <span className="text-xs text-slate-500 dark:text-slate-400">标题尾缀</span>
                         <input
-                          className="input-ios !py-1.5 mb-1.5 w-full text-sm"
-                          placeholder="标题尾缀（如：限时特价）"
+                          className="input-ios !py-1.5 mt-1 w-full text-sm"
+                          placeholder="如：限时特价（留空则不加）"
                           value={v.title_suffix}
                           onChange={e => setGenVariants(genVariants.map((x, j) => j === i ? { ...x, title_suffix: e.target.value } : x))}
                         />
-                        <div className="grid grid-cols-2 gap-2">
+                      </label>
+                      <div className="grid grid-cols-2 gap-2">
+                        <label className="block">
+                          <span className="text-xs text-slate-500 dark:text-slate-400">价格</span>
                           <input
-                            className="input-ios !py-1.5 text-sm"
-                            placeholder="价格（如 4.9）"
+                            className="input-ios !py-1.5 mt-1 w-full text-sm"
+                            placeholder="如 4.9"
                             type="number"
                             step="0.1"
                             value={v.price}
                             onChange={e => setGenVariants(genVariants.map((x, j) => j === i ? { ...x, price: e.target.value } : x))}
                           />
+                        </label>
+                        <label className="block">
+                          <span className="text-xs text-slate-500 dark:text-slate-400">备注标记</span>
                           <input
-                            className="input-ios !py-1.5 text-sm"
-                            placeholder="备注（模板标记）"
+                            className="input-ios !py-1.5 mt-1 w-full text-sm"
+                            placeholder="如：F2红火"
                             value={v.remark}
                             onChange={e => setGenVariants(genVariants.map((x, j) => j === i ? { ...x, remark: e.target.value } : x))}
                           />
-                        </div>
+                        </label>
                       </div>
-                    ))}
-                  </div>
+                    </div>
+                  ))}
                 </div>
               </div>
             </div>
 
-            <div className="flex justify-end gap-2 mt-4">
+            {/* 固定底部按钮条 */}
+            <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 flex-shrink-0 rounded-b-lg">
+              <span className="mr-auto text-xs text-slate-400">将为每张选中卡券生成 {genVariants.length} 个变体素材</span>
               <button className="btn-ios-secondary" onClick={() => setGenModalOpen(false)}>取消</button>
               <button className="btn-ios-primary" disabled={genSaving || genSelected.size === 0} onClick={handleGenerate}>
-                {genSaving
-                  ? '生成中...'
-                  : `为 ${genSelected.size} 张卡券生成变体`}
+                {genSaving ? '生成中...' : `为 ${genSelected.size} 张卡券生成变体`}
               </button>
             </div>
           </div>

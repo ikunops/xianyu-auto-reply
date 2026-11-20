@@ -299,7 +299,11 @@ async def preview_group_assign(
 TPL_DIR = "/app/data/material-templates"
 _IMG_DIR = "/app/static/course-images"
 
-_TPL_LABELS = {"f": "F斜切拼色", "f2": "F2红火", "f3": "F3放射", "f4": "F4黑金"}
+_TPL_LABELS = {
+    "f": "F 斜切拼色", "f2": "F2 红火", "f3": "F3 放射", "f4": "F4 黑金",
+    "a": "A 玄青鎏金", "b": "B 网盘清单", "c": "C 卡通贴纸", "d": "D 笔记手账", "e": "E 杂志极简",
+}
+_COMPLEX_TPLS = {"a", "b", "c", "d", "e"}
 
 
 def _parse_card_slots(card_text: str, card_name: str) -> dict:
@@ -344,6 +348,7 @@ def _parse_card_slots(card_text: str, card_name: str) -> dict:
         "TITLE": title_main,
         "NUM": num,
         "UNIT": unit,
+        "PILLS": pills,
         "PILL1": pills[0] if len(pills) > 0 else "全套资料",
         "PILL2": pills[1] if len(pills) > 1 else "高清完整",
         "PILL3": pills[2] if len(pills) > 2 else "持续更新",
@@ -354,7 +359,167 @@ def _parse_card_slots(card_text: str, card_name: str) -> dict:
     }
 
 
-async def _render_template_png(template: str, slots: dict) -> str:
+def _parse_resource_lines(text: str) -> list[str]:
+    """从卡券文案提取资源清单名称（逐条"1. xx 链接"与模块"01-04  xx"两种格式）"""
+    lines = []
+    for raw in (text or "").splitlines():
+        ln = raw.strip()
+        if not ln:
+            continue
+        m = re.match(r"^\d+[.、．]\s*(.+?)\s{2,}https?://", ln)
+        if m:
+            lines.append(m.group(1).strip())
+            continue
+        m = re.match(r"^(?:\d+[-~]\d+|\d+)[.、．]?\s{2,}([\u4e00-\u9fa5A-Za-z].*?)\s*$", ln)
+        if m and "http" not in ln:
+            lines.append(m.group(1).strip())
+            continue
+        m = re.match(r"^\d+[.、．]\s*([\u4e00-\u9fa5A-Za-z].*?)(?:\s+https?://.*)?$", ln)
+        if m and "http" not in ln.split(m.group(1))[-1][:12]:
+            name = m.group(1).strip()
+            if name and len(name) > 3 and not name.startswith(("您的", "请用", "虚拟")):
+                lines.append(name)
+    seen, out = set(), []
+    for n in lines:
+        if n not in seen and 4 < len(n) < 60:
+            seen.add(n)
+            out.append(n)
+    return out
+
+
+_FILLER_ROWS = ["高清课程视频", "配套课件讲义", "课程目录清单", "专属转存链接", "售后答疑指导", "多端随时观看", "永久保存不过期", "持续更新服务"]
+
+
+def _klabel_of(name: str) -> tuple[str, str]:
+    """按名称判断行类型图标：题/课件→t(pdf 类)，视频/课→v，其余→v"""
+    if "题" in name or "课件" in name or "讲义" in name or "PDF" in name.upper():
+        return "t", "题本" if "题" in name else "资料"
+    return "v", "视频"
+
+
+def _build_complex_slots(template: str, name: str, text: str, num: str, unit: str, pills: list[str]) -> dict:
+    """A-E 模板槽位构造：全部字段保证有值，资源行不足用通用行补齐"""
+    main = name
+    zh = re.match(r"([\u4e00-\u9fa5]{2,10})", name)
+    if zh:
+        main = zh.group(1)
+    n_res = int(num) if num.isdigit() else 12
+    res_lines = _parse_resource_lines(text)
+
+    def filled_rows(count, extra_tag="全套"):
+        out = list(res_lines[:count])
+        i = 0
+        while len(out) < count:
+            out.append(_FILLER_ROWS[i % len(_FILLER_ROWS)])
+            i += 1
+        return out[:count]
+
+    if template == "a":
+        rows = filled_rows(11)
+        arows = []
+        for i, nm in enumerate(rows):
+            k, kl = _klabel_of(nm)
+            arows.append({"k": k, "klabel": kl, "name": nm, "tag": ["题库全集", "系统课", "专项", "刷题"][i % 4]})
+        p1 = pills[0] if pills else "全套"
+        p1n = pills[0][-3:] if pills and pills[0][-3:].isdigit() else "HD"
+        stats_list = [
+            {"n": num, "u": (unit or "套"), "t": "资料总数"},
+            {"n": p1n, "u": "", "t": p1},
+            {"n": "5", "u": "大", "t": "知识模块"},
+            {"n": "24", "u": "h", "t": "随时观看"},
+        ]
+        return {
+            "badge": "限时 · 完整版", "kicker": "体系化课程 · 全流程覆盖",
+            "t_gold": main[:5], "t_white": "全套资料包",
+            "bignum": num, "unit": " " + (unit or "套"), "tail": "一次拿全",
+            "sub1": f"共 <b>{num}{unit}</b> 完整内容 · 高清 · 可回放",
+            "sub2": "拍下自动秒发，夸克转存即可长期观看",
+            "panel_title": name[:20], "panel_meta": f"{num} 项 · 全套直发",
+            "A_FOOT": "夸克网盘 · 复制即存<br>全年可看 · 不限期",
+        }, {"stats": stats_list, "arows": arows}
+
+    if template == "b":
+        rows = filled_rows(15)
+        brows = []
+        for nm in rows:
+            k, _kl = _klabel_of(nm)
+            brows.append({"k": k, "klabel": k.upper() if k != "dir" else "DIR", "name": nm, "sz": "高清全套"})
+        return {
+            "h1": f'{main[:8]}<span class="hl">全套</span>资料包<br>课程+资料 一次到位',
+            "sub": f'共 <b>{num}{unit}</b>｜夸克转存<b>全年有效</b>｜拍下自动秒发',
+            "cnt_n": num, "cnt_t": (unit or "套") + "资料",
+            "crumb": name[:14], "meta": f"{num} 项 · 全套",
+            "more": f"… 拍下全部可见",
+        }, {"brows": brows}
+
+    if template == "c":
+        rows = filled_rows(9)
+        cls_cycle = ["", "b", "g", "", "p", "b", "g", "", "p"]
+        em_cycle = ["课", "图", "讲", "海", "课", "言", "方", "速", "数"]
+        crows = []
+        for i, nm in enumerate(rows):
+            crows.append({"clsx": (" " + cls_cycle[i]) if cls_cycle[i] else "",
+                          "em": em_cycle[i], "name": nm, "cnt": "高清完整"})
+        chips = [("y", f"📚 {num}{unit}"), ("b", "🔷 高清"), ("p", "🧠 系统"),
+                 ("g", "📈 更新"), ("", "⚡ 秒发")]
+        return {
+            "badge": "2027 · 精选课程",
+            "h1": f"{main[:6]}全套", "h1s": f"共 {num}{unit} 再也不慌",
+            "sub1": f'内容 <b>{num}{unit}</b> · 高清完整 · 夸克转存',
+            "sub2": "拍下秒发，转存到自己网盘就能用",
+            "card_t": f"📦 资料清单（{num}{unit}）", "card_m": "拍下全给",
+            "tip": "虚拟资料 · 售出不退<br>链接长期有效 慢慢看",
+        }, {"chips": [{"clsx": (" " + k) if k else "", "txt": tx} for k, tx in chips],
+            "crows": crows}
+
+    if template == "d":
+        rows = filled_rows(8)
+        drows = [{"name": nm, "cat": "全套"} for nm in rows]
+        return {
+            "date": f"精选课程 · NO.{num} 整理笔记",
+            "h1": f'{main[:6]} <span class="hl">全套整理好了</span><br>就差你<span class="hl2">上手</span>了',
+            "sub": f'共 <b>{num}{unit}</b> · 高清完整 · 夸克转存<br>拍下自动发链接，转存到自己盘就能用',
+            "sticky_big": "长期有效", "sticky_body": "转存到自己盘<br>就不会丢",
+            "annot": "还有内容 拍下全给",
+            "note_title": "资料清单", "note_en": "CHECK LIST",
+            "more": f"…… 其余内容已打包，拍下全部可见",
+            "foot": "<b>拍下自动发链接</b>，复制到浏览器打开转存即可<br>虚拟资料 · 拍前想好 · 售出不退，链接长期有效慢慢看",
+        }, {"drows": drows}
+
+    if template == "e":
+        rows = filled_rows(8)
+        pairs = [("题海千里", "一步到位"), ("资源在手", "心里不慌"), ("一次学好", "全程不愁")]
+        h1a, h1b = pairs[int(num) % len(pairs)] if num else pairs[0]
+        erows = []
+        for i, nm in enumerate(rows):
+            erows.append({"no": f"{i + 1:02d}", "name": nm, "cat": "高清"})
+        return {
+            "meta_l": 'COURSE <span class="dot">●</span> FULL PACK', "meta_r": "精选资料 · 实战篇",
+            "bignum": num, "tag": f"{name[:16]}",
+            "h1a": h1a, "h1b": h1b,
+            "sub": f'共 <b>{num}{unit}</b> · 高清完整 · 夸克转存<br>全套 <b>{num}{unit}</b>，拍下即发链接，转存长期可用',
+            "band": f'其余内容 <i>已打包</i> · 拍下全部可见', "band_en": f"{num} ITEMS IN TOTAL",
+            "note": "夸克网盘转存 · 全年有效<br>虚拟资料 · 售出不退",
+        }, {"erows": erows}
+
+    return {}, {}
+
+
+def _expand_loops(html: str, loops: dict) -> str:
+    """展开模板里的 <!--LOOP:name-->...<!--/LOOP--> 块"""
+    def repl(m):
+        items = loops.get(m.group(1)) or []
+        out = []
+        for it in items:
+            seg = m.group(2)
+            for k, v in it.items():
+                seg = seg.replace("{{.%s}}" % k, str(v))
+            out.append(seg)
+        return "".join(out)
+    return re.sub(r"<!--LOOP:(\w+)-->(.*?)<!--/LOOP-->", repl, html, flags=re.S)
+
+
+async def _render_template_png(template: str, slots: dict, loops: dict = None) -> str:
     """套槽位填充模板 HTML，用 playwright 截图 2160x2880 并保存，返回 /static 路径"""
     import os
     from pathlib import Path as _P
@@ -365,8 +530,12 @@ async def _render_template_png(template: str, slots: dict) -> str:
     html = tpl_path.read_text(encoding="utf-8")
     for k, v in slots.items():
         html = html.replace("{{%s}}" % k, str(v))
-    # 清掉未填充的占位符
+    # 展开列表循环块，再清掉未填充的占位符
+    if loops:
+        html = _expand_loops(html, loops)
     html = re.sub(r"\{\{[A-Z_]+\}\}", "", html)
+    html = re.sub(r"<!--LOOP:\w+-->", "", html)
+    html = re.sub(r"<!--/LOOP-->", "", html)
 
     os.makedirs(_IMG_DIR, exist_ok=True)
     fname = f"gen_{template}_{int(time.time() * 1000)}.png"
@@ -430,9 +599,17 @@ async def generate_group_variants(
             if t_over:
                 vslots["TITLE"] = t_over[:8]
                 vslots["BADGE"] = t_over[:14]
+            loops = None
+            if template in _COMPLEX_TPLS:
+                vslots, loops = _build_complex_slots(
+                    template, vslots["BADGE"], card.text_content or "",
+                    slots.get("NUM", ""), slots.get("UNIT", "套"), slots.get("PILLS") or [])
+                # 主词覆盖
+                if t_over:
+                    pass  # 复杂模板主词位置不同，由 _build_complex_slots 基于 BADGE（卡名）生成
 
             try:
-                img_path = await _render_template_png(template, vslots)
+                img_path = await _render_template_png(template, vslots, loops)
             except Exception as e:
                 errors.append(f"卡#{card_id}×{_TPL_LABELS.get(template, template)} 渲染失败: {e}")
                 continue
