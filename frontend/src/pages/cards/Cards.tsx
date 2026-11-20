@@ -14,7 +14,7 @@ import {
   ChevronLeft, ChevronRight, CheckSquare, Square, Edit2, Copy, Eye, Plus, Link, Layers
 } from 'lucide-react'
 import { getCards, updateCard, deleteCard, batchDeleteCards, checkCardLinks, checkCardsLinksBatch, type CardData, type CardPaginatedResult } from '@/api/cards'
-import { generateGroupVariants, type ProductMaterial } from '@/api/productPublish'
+import { generateGroupVariants } from '@/api/productPublish'
 import { useUIStore } from '@/store/uiStore'
 import { useAuthStore } from '@/store/authStore'
 import { PageLoading } from '@/components/common/Loading'
@@ -206,26 +206,26 @@ export function Cards() {
   const [genModalOpen, setGenModalOpen] = useState(false)
   const [genCardFilter, setGenCardFilter] = useState('')
   const [genSelected, setGenSelected] = useState<Set<number>>(new Set())
-  const [genVariants, setGenVariants] = useState<{ title_suffix: string; price: string; remark: string }[]>([
-    { title_suffix: '', price: '', remark: '' },
+  const [genVariants, setGenVariants] = useState<{ template: string; title_suffix: string; price: string; remark: string }[]>([
+    { template: 'f2', title_suffix: '', price: '', remark: '' },
   ])
   const [genSaving, setGenSaving] = useState(false)
-  const [genBaseMaterialId, setGenBaseMaterialId] = useState<number | null>(null)
-  const [genBaseMaterials, setGenBaseMaterials] = useState<ProductMaterial[]>([])
 
-  const openGenModal = async () => {
+  const GEN_TEMPLATES = [
+    { key: 'f2', label: 'F2 红火促销' },
+    { key: 'f3', label: 'F3 放射居中' },
+    { key: 'f4', label: 'F4 黑金反色' },
+    { key: 'f', label: 'F 斜切拼色' },
+  ]
+
+  const openGenModal = () => {
     setGenModalOpen(true)
     setGenSelected(new Set())
-    setGenVariants([{ title_suffix: '', price: '', remark: '' }])
-    setGenBaseMaterialId(null)
+    setGenVariants([
+      { template: 'f2', title_suffix: '', price: '', remark: '' },
+      { template: 'f3', title_suffix: '', price: '', remark: '' },
+    ])
     setGenCardFilter('')
-    try {
-      const res = await fetch('/api/v1/product-publish/materials?page=1&page_size=1000', {
-        headers: { Authorization: 'Bearer ' + token },
-      })
-      const j = await res.json()
-      setGenBaseMaterials(j?.data?.list || [])
-    } catch { /* ignore */ }
   }
 
   // 弹窗内的卡券过滤（按名称/描述）
@@ -247,25 +247,22 @@ export function Cards() {
 
   const handleGenerate = async () => {
     if (genSelected.size === 0) { addToast({ type: 'error', message: '请至少选择一张卡券' }); return }
-    if (!genBaseMaterialId) { addToast({ type: 'error', message: '请选择基准素材（内容来源）' }); return }
-    const variants = genVariants
-      .filter(v => v.title_suffix.trim() || v.price)
-      .map(v => ({
-        title_suffix: v.title_suffix.trim(),
-        price: v.price ? Number(v.price) : undefined,
-        remark: v.remark.trim() || undefined,
-      }))
-    if (!variants.length) { addToast({ type: 'error', message: '至少填写一个变体（尾缀或价格）' }); return }
+    const variants = genVariants.map(v => ({
+      template: v.template,
+      title_suffix: v.title_suffix.trim(),
+      price: v.price ? Number(v.price) : undefined,
+      remark: v.remark.trim() || undefined,
+    }))
     setGenSaving(true)
     try {
       let okCount = 0, failCount = 0
       for (const cardId of genSelected) {
         try {
-          const res = await generateGroupVariants('card' + cardId, { base_material_id: genBaseMaterialId, variants })
-          if (res.success) okCount += 1; else failCount += 1
+          const res = await generateGroupVariants('card' + cardId, { card_ids: [cardId], variants })
+          if (res.success) okCount += variants.length; else failCount += 1
         } catch { failCount += 1 }
       }
-      if (failCount === 0) addToast({ type: 'success', message: `已为 ${okCount} 张卡券生成 ${variants.length} 个变体素材` })
+      if (failCount === 0) addToast({ type: 'success', message: `已为 ${okCount} 张卡券生成 ${genSelected.size} 组变体（图/标题/价格按模板区分）` })
       else addToast({ type: 'warning', message: `成功 ${okCount} 张，失败 ${failCount} 张` })
       if (okCount > 0) setGenModalOpen(false)
     } finally {
@@ -712,8 +709,8 @@ export function Cards() {
               <button className="text-slate-400 hover:text-slate-600" onClick={() => setGenModalOpen(false)}>✕</button>
             </div>
             <p className="text-xs text-slate-500 mb-3">
-              为选中的卡券各生成一组变体素材（同一份内容的不同标题尾缀/价格），编入该卡券的素材组；
-              批量发布里用「按组分发」即可让每个账号上架不同的变体。
+              从选中卡券的文案里解析课程内容（名称/节数/链接），按所选模板自动渲染不同样式的商品图，
+              生成带不同价格的变体素材编入同一组；批量发布里用「按组分发」，每个账号自动上架没发过的变体。
             </p>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -771,26 +768,12 @@ export function Cards() {
 
               {/* 右：基准素材 + 变体列表 */}
               <div className="flex flex-col gap-3">
-                <label className="block">
-                  <span className="text-sm text-slate-600 dark:text-slate-300">基准素材（内容来源：标题/描述/图片）</span>
-                  <select
-                    className="input-ios mt-1 w-full"
-                    value={genBaseMaterialId ?? ''}
-                    onChange={e => setGenBaseMaterialId(Number(e.target.value) || null)}
-                  >
-                    <option value="">— 选择素材 —</option>
-                    {genBaseMaterials.map(m => (
-                      <option key={m.id} value={m.id}>{m.id} · {m.title.slice(0, 36)}（¥{m.price}）</option>
-                    ))}
-                  </select>
-                </label>
-
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
                     <span className="text-sm font-semibold text-slate-700 dark:text-slate-200">变体列表</span>
                     <button
                       className="text-xs text-blue-500 hover:underline"
-                      onClick={() => setGenVariants([...genVariants, { title_suffix: '', price: '', remark: '' }])}
+                      onClick={() => setGenVariants([...genVariants, { template: 'f2', title_suffix: '', price: '', remark: '' }])}
                       disabled={genVariants.length >= 9}
                     >
                       + 添加变体
@@ -807,6 +790,13 @@ export function Cards() {
                             disabled={genVariants.length <= 1}
                           >移除</button>
                         </div>
+                        <select
+                          className="input-ios !py-1.5 mb-1.5 w-full text-sm"
+                          value={v.template}
+                          onChange={e => setGenVariants(genVariants.map((x, j) => j === i ? { ...x, template: e.target.value } : x))}
+                        >
+                          {GEN_TEMPLATES.map(t => <option key={t.key} value={t.key}>{t.label}</option>)}
+                        </select>
                         <input
                           className="input-ios !py-1.5 mb-1.5 w-full text-sm"
                           placeholder="标题尾缀（如：限时特价）"

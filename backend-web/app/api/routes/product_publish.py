@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
+import re
 import time
 import uuid
 
@@ -167,11 +168,11 @@ async def list_materials(
 
 
 class GenerateGroupRequest(BaseModel):
-    """从基准素材生成组变体"""
-    base_material_id: int = Field(..., description="基准素材ID")
+    """从卡券内容生成组变体（每种皮=一套模板渲染的图+标题+价格）"""
+    card_ids: List[int] = Field(..., min_length=1, description="卡券ID列表（每张卡各生成一组变体）")
     variants: List[dict] = Field(
         ..., min_length=1, max_length=9,
-        description='变体列表，每项 {"title_suffix": "标题尾缀", "price": 5.9, "remark": "备注"}',
+        description='变体皮配置：{"template": "f2", "price": 4.9, "title_suffix": "尾缀", "remark": "备注"}',
     )
 
 
@@ -295,6 +296,105 @@ async def preview_group_assign(
     })
 
 
+TPL_DIR = "/app/data/material-templates"
+_IMG_DIR = "/app/static/course-images"
+
+_TPL_LABELS = {"f": "F斜切拼色", "f2": "F2红火", "f3": "F3放射", "f4": "F4黑金"}
+
+
+def _parse_card_slots(card_text: str, card_name: str) -> dict:
+    """从卡券文案解析模板槽位（课程主词/数量/单位/胶囊钩子）"""
+    text = card_text or ""
+    name = re.sub(r"^自动发货[-—]?", "", card_name or "").strip()
+
+    num, unit = "", "套"
+    m = re.search(r"共\s*(\d+)\s*节", text) or re.search(r"(\d+)\s*节[,，\s]", text)
+    if m:
+        num, unit = m.group(1), "节"
+    else:
+        m = re.search(r"(\d+)\s*章节", text)
+        if m:
+            num, unit = m.group(1), "章节"
+        else:
+            m = re.search(r"共\s*(\d+)\s*套", text)
+            if m:
+                num, unit = m.group(1), "套"
+            else:
+                m = re.search(r"(\d+)\s*集", text)
+                if m:
+                    num, unit = m.group(1), "集"
+    if not num:
+        m = re.search(r"(\d{2,4})", name)
+        if m:
+            num, unit = m.group(1), "套"
+
+    # 胶囊钩子：从文案里抓数字+关键词（题数/课/章节）
+    pills = []
+    for pm in re.finditer(r"([\u4e00-\u9fa5A-Za-z]{1,8})\s*(\d{2,4})\s*题", text):
+        pills.append(f"{pm.group(2)}题")
+    seen, pills = set(), [p for p in pills if not (p in seen or seen.add(p))]
+    while len(pills) < 3:
+        pills.append(["全套资料", "高清完整", "持续更新"][len(pills) % 3])
+
+    burst_n = num or ""
+    zh_m = re.match(r"([\u4e00-\u9fa5]{2,10})", name)
+    title_main = zh_m.group(1)[:5] if zh_m else (name[:5] or "精品课程")
+    return {
+        "BADGE": name[:14],
+        "TITLE": title_main,
+        "NUM": num,
+        "UNIT": unit,
+        "PILL1": pills[0] if len(pills) > 0 else "全套资料",
+        "PILL2": pills[1] if len(pills) > 1 else "高清完整",
+        "PILL3": pills[2] if len(pills) > 2 else "持续更新",
+        "SUBLINK": "拍下自动秒发 · 夸克转存 · 全年可看",
+        "BURST_N": burst_n,
+        "BURST_U": f"{unit}打包" if unit else "套打包",
+        "EXTRA": "",
+    }
+
+
+async def _render_template_png(template: str, slots: dict) -> str:
+    """套槽位填充模板 HTML，用 playwright 截图 2160x2880 并保存，返回 /static 路径"""
+    import os
+    from pathlib import Path as _P
+
+    tpl_path = _P(TPL_DIR) / f"{template}.html"
+    if not tpl_path.exists():
+        raise ValueError(f"模板 {template} 不存在")
+    html = tpl_path.read_text(encoding="utf-8")
+    for k, v in slots.items():
+        html = html.replace("{{%s}}" % k, str(v))
+    # 清掉未填充的占位符
+    html = re.sub(r"\{\{[A-Z_]+\}\}", "", html)
+
+    os.makedirs(_IMG_DIR, exist_ok=True)
+    fname = f"gen_{template}_{int(time.time() * 1000)}.png"
+    out_path = _P(_IMG_DIR) / fname
+
+    # 填充后的 HTML 写入临时文件（同目录保证相对资源可用），再由浏览器加载
+    tmp_html = tpl_path.with_name(f"_{template}_{int(time.time() * 1000)}.tmp.html")
+    tmp_html.write_text(html, encoding="utf-8")
+
+    from playwright.async_api import async_playwright
+
+    try:
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(channel="chromium", args=["--no-sandbox", "--disable-gpu", "--force-device-scale-factor=2"])
+            page = await browser.new_page(viewport={"width": 1096, "height": 1535}, device_scale_factor=2)
+            await page.goto(tmp_html.as_uri())
+            await page.wait_for_timeout(600)
+            await page.screenshot(path=str(out_path), clip={"x": 0, "y": 0, "width": 1080, "height": 1440})
+            await browser.close()
+    finally:
+        try:
+            tmp_html.unlink()
+        except OSError:
+            pass
+
+    return f"/static/course-images/{fname}"
+
+
 @router.post("/materials/group/{group_key}/generate", response_model=ApiResponse)
 async def generate_group_variants(
     group_key: str,
@@ -302,43 +402,75 @@ async def generate_group_variants(
     current_user: User = Depends(get_current_active_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
-    """从基准素材批量生成组变体（复制标题/描述/图片，套用变体的标题尾缀与价格，group_key 打标）"""
+    """基于卡券内容生成组变体：解析卡文案 → 模板渲染产图 → 建素材（图/标题/价格按变体区分）编组"""
+    from sqlalchemy import select as _sel
+    from common.models.card import Card
+
     svc = ProductMaterialService(session)
-    base = await svc.get(req.base_material_id, None if _is_admin(current_user) else current_user.id)
-    if not base:
-        return ApiResponse(success=False, message="基准素材不存在或无权访问")
 
     created = []
-    for v in req.variants:
-        suffix = (v.get("title_suffix") or "").strip()
-        title = (base.title + " " + suffix).strip()[:200]
-        price = float(v.get("price") or base.price)
-        material = await svc.create(current_user.id, {
-            "title": title,
-            "description": base.description,
-            "price": price,
-            "original_price": base.original_price,
-            "category": base.category,
-            "images": base.images,
-            "delivery_method": base.delivery_method,
-            "postage": base.postage,
-            "address": base.address,
-            "brand": base.brand,
-            "condition": base.condition,
-            "remark": v.get("remark") or (base.remark or ""),
-            "stock": base.stock,
-            "spec_name": base.spec_name,
-            "spec_value": base.spec_value,
-            "group_key": group_key,
-        })
-        created.append({"id": material.id, "title": material.title, "price": float(material.price)})
+    errors = []
+    for card_id in req.card_ids:
+        card = (await session.execute(
+            _sel(Card).where(Card.id == int(card_id))
+        )).scalars().first()
+        if not card:
+            errors.append(f"卡#{card_id} 不存在")
+            continue
 
-    # 基准素材本身也归入组
-    if base.group_key != group_key:
-        await svc.update(base.id, None if _is_admin(current_user) else current_user.id,
-                         {"group_key": group_key})
-    return ApiResponse(success=True, message=f"已生成 {len(created)} 个变体并编入组 {group_key}",
-                       data={"created": created, "group_key": group_key})
+        slots = _parse_card_slots(card.text_content, card.name)
+        for v in req.variants:
+            template = str(v.get("template") or "f2").lower()
+            if template not in _TPL_LABELS:
+                errors.append(f"卡#{card_id} 模板 {template} 不支持")
+                continue
+            # 每变体可覆盖主标题（不同的关键词写法）
+            vslots = dict(slots)
+            t_over = (v.get("title") or "").strip()
+            if t_over:
+                vslots["TITLE"] = t_over[:8]
+                vslots["BADGE"] = t_over[:14]
+
+            try:
+                img_path = await _render_template_png(template, vslots)
+            except Exception as e:
+                errors.append(f"卡#{card_id}×{_TPL_LABELS.get(template, template)} 渲染失败: {e}")
+                continue
+
+            suffix = (v.get("title_suffix") or "").strip()
+            base_title = re.sub(r"^自动发货[-—]?", "", card.name or "").strip()
+            title = (base_title + (" " + suffix if suffix else "")).strip()[:200]
+            price = float(v.get("price") or 0) or 9.9
+            description = card.text_content or ""
+
+            material = await svc.create(current_user.id, {
+                "title": title,
+                "description": description,
+                "price": price,
+                "images": [img_path],
+                "delivery_method": "pickup",
+                "remark": v.get("remark") or _TPL_LABELS.get(template, template),
+                "group_key": f"card{card_id}",
+            })
+            created.append({
+                "card_id": card_id,
+                "id": material.id,
+                "title": material.title,
+                "price": float(material.price),
+                "image": img_path,
+                "template": template,
+            })
+
+    msg_parts = []
+    if created:
+        msg_parts.append(f"成功生成 {len(created)} 个变体素材")
+    if errors:
+        msg_parts.append("失败: " + "; ".join(errors[:3]))
+    ok = len(created) > 0
+    return ApiResponse(success=ok,
+                       message=("；".join(msg_parts) or "没有生成任何素材"),
+                       data={"created": created, "group_key": group_key,
+                             "templates": _TPL_LABELS})
 
 
 class BatchDeleteRequest(BaseModel):

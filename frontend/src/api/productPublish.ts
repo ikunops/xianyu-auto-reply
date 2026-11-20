@@ -318,8 +318,11 @@ export const previewGroupAssign = (groupKey: string): Promise<{ success: boolean
 /** 从基准素材生成组变体（复制内容套用尾缀/价格，编入组） */
 export const generateGroupVariants = (
   groupKey: string,
-  params: { base_material_id: number; variants: { title_suffix?: string; price?: number; remark?: string }[] }
-): Promise<{ success: boolean; message: string; data?: { created: { id: number; title: string; price: number }[]; group_key: string } }> =>
+  params: {
+    card_ids: number[]
+    variants: { template: string; title_suffix?: string; price?: number; remark?: string }[]
+  }
+): Promise<{ success: boolean; message: string; data?: { created: { id: number; title: string; price: number; image?: string; template?: string }[]; group_key: string } }> =>
   post(`${PREFIX}/materials/group/${groupKey}/generate`, params)
 
 /** 批量发布请求的组模式字段（publish_mode + account_material_map） */
