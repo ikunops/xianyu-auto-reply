@@ -310,23 +310,17 @@ def _parse_card_slots(card_text: str, card_name: str) -> dict:
     """从卡券文案解析模板槽位（课程主词/数量/单位/胶囊钩子）"""
     text = card_text or ""
     name = re.sub(r"^自动发货[-—]?", "", card_name or "").strip()
+    name = re.sub(r"^【[^】]*】\s*", "", name).strip()
+    name = re.sub(r"20\d{2}", "", name).strip()
 
     num, unit = "", "套"
-    m = re.search(r"共\s*(\d+)\s*节", text) or re.search(r"(\d+)\s*节[,，\s]", text)
-    if m:
-        num, unit = m.group(1), "节"
-    else:
-        m = re.search(r"(\d+)\s*章节", text)
-        if m:
-            num, unit = m.group(1), "章节"
-        else:
-            m = re.search(r"共\s*(\d+)\s*套", text)
-            if m:
-                num, unit = m.group(1), "套"
-            else:
-                m = re.search(r"(\d+)\s*集", text)
-                if m:
-                    num, unit = m.group(1), "集"
+    best = 0
+    for pat, u in [(r"(\d+)\s*章节", "章节"), (r"共\s*(\d+)\s*节", "节"), (r"(\d+)\s*节[,，\s]", "节"),
+                   (r"(\d+)\s*套", "套"), (r"(\d+)\s*集", "集"), (r"(\d+)\s*课", "课")]:
+        for mm in re.finditer(pat, text):
+            v = int(mm.group(1))
+            if v > best:
+                best, num, unit = v, str(v), u
     if not num:
         m = re.search(r"(\d{2,4})", name)
         if m:
@@ -336,7 +330,7 @@ def _parse_card_slots(card_text: str, card_name: str) -> dict:
     pills = []
     for pm in re.finditer(r"([\u4e00-\u9fa5A-Za-z]{1,8})\s*(\d{2,4})\s*题", text):
         pills.append(f"{pm.group(2)}题")
-    seen, pills = set(), [p for p in pills if not (p in seen or seen.add(p))]
+    pills = list(dict.fromkeys(pills))
     while len(pills) < 3:
         pills.append(["全套资料", "高清完整", "持续更新"][len(pills) % 3])
 
