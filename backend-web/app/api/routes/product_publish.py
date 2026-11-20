@@ -413,7 +413,7 @@ def _build_complex_slots(template: str, name: str, text: str, num: str, unit: st
         arows = []
         for i, nm in enumerate(rows):
             k, kl = _klabel_of(nm)
-            arows.append({"k": k, "klabel": kl, "name": nm, "tag": ["题库全集", "系统课", "专项", "刷题"][i % 4]})
+            arows.append({"k": k, "klabel": kl, "name": nm, "tag": ["高清完整", "系统课程", "专项讲解", "持续更新"][i % 4]})
         p1 = pills[0] if pills else "全套"
         p1n = pills[0][-3:] if pills and pills[0][-3:].isdigit() else "HD"
         stats_list = [
