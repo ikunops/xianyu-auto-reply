@@ -12,7 +12,7 @@ import { useSearchParams } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { Layers, CheckCircle, XCircle, Clock, Play, Loader2 } from 'lucide-react'
 import { useUIStore } from '@/store/uiStore'
-import { publishBatch, getBatchStatus, getMaterials, previewGroupAssign, type ProductMaterial, type BatchAccountStatus, type GroupPreviewData } from '@/api/productPublish'
+import { publishBatch, getBatchStatus, getMaterials, type ProductMaterial, type BatchAccountStatus } from '@/api/productPublish'
 import { getAccountDetails } from '@/api/accounts'
 import { mediaUrl } from '@/utils/mediaUrl'
 
@@ -173,21 +173,12 @@ export function BatchPublish() {
     if (selectedMaterials.size === 0) { addToast({ type: 'warning', message: '请至少选择一条素材' }); return }
     setSubmitting(true)
     try {
-      const isGroup = publishMode === 'group'
-      if (isGroup) {
-        if (!groupPreview) { addToast({ type: 'warning', message: '请先选择素材组并等待预览加载' }); return }
-        if (groupUnassigned.length > 0) {
-          addToast({ type: 'warning', message: '有账号未分配变体，请在预览区为每个账号选择一个素材' }); return
-        }
-      }
       const res = await publishBatch({
         account_ids: Array.from(selectedAccounts),
-        material_ids: isGroup && groupPreview ? groupPreview.variants.map(v => v.id) : Array.from(selectedMaterials),
+        material_ids: Array.from(selectedMaterials),
         batch_size: batchSize,
         rest_seconds: batchSize > 0 ? restSeconds : 0,
         item_interval_seconds: itemIntervalSeconds,
-        publish_mode: isGroup ? 'group' : 'matrix',
-        account_material_map: isGroup ? groupAssignMap || undefined : undefined,
       })
       if (res.success) {
         addToast({ type: 'success', message: res.message || '批量发布任务已提交' })
@@ -289,74 +280,7 @@ export function BatchPublish() {
   }
 
 
-  // ==================== 素材组模式（一卡多变体按账号分发） ====================
-  const [publishMode, setPublishMode] = useState<'matrix' | 'group'>('matrix')
-  const [groupKey, setGroupKey] = useState('')
-  const [groupPreview, setGroupPreview] = useState<GroupPreviewData | null>(null)
-  const [groupLoading, setGroupLoading] = useState(false)
-  const [groupOverride, setGroupOverride] = useState<Record<string, number>>({}) // account_id -> material_id
-
-  // 已知的组：从素材列表聚合
-  const knownGroups = (() => {
-    const map = new Map<string, { count: number; sample: ProductMaterial }>()
-    materials.forEach(m => {
-      if (!m.group_key) return
-      const cur = map.get(m.group_key)
-      if (cur) cur.count += 1
-      else map.set(m.group_key, { count: 1, sample: m })
-    })
-    return Array.from(map.entries()).map(([key, v]) => ({ key, count: v.count, sample: v.sample }))
-  })()
-
-  const loadGroupPreview = async (key: string) => {
-    setGroupLoading(true)
-    setGroupOverride({})
-    try {
-      const res = await previewGroupAssign(key)
-      if (res.success && res.data) {
-        setGroupPreview(res.data)
-        // 后端默认分配落到 override 初值（允许用户在UI里改）
-        const init: Record<string, number> = {}
-        Object.entries(res.data.assignment || {}).forEach(([aid, v]) => { init[aid] = v.material_id })
-        setGroupOverride(init)
-      } else {
-        addToast({ type: 'error', message: res.message || '预览失败' })
-        setGroupPreview(null)
-      }
-    } catch {
-      addToast({ type: 'error', message: '预览失败' })
-      setGroupPreview(null)
-    } finally {
-      setGroupLoading(false)
-    }
-  }
-
-  // 组模式切换时加载预览
-  useEffect(() => {
-    if (publishMode === 'group' && groupKey && !groupPreview) loadGroupPreview(groupKey)
-    if (publishMode === 'matrix') { setGroupPreview(null); setGroupOverride({}) }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [publishMode, groupKey])
-
-  // 组模式实际提交的映射
-  const groupAssignMap = (() => {
-    if (!groupPreview) return null
-    const map: Record<string, number[]> = {}
-    selectedAccounts.forEach(aid => {
-      const mid = groupOverride[aid]
-      if (mid) map[aid] = [mid]
-    })
-    return map
-  })()
-  const groupTotal = publishMode === 'group' ? Object.values(groupAssignMap || {}).reduce((n, arr) => n + arr.length, 0) : 0
-  const groupUnassigned = publishMode === 'group'
-    ? Array.from(selectedAccounts).filter(aid => !groupAssignMap || !groupAssignMap[aid]?.length)
-    : []
-
-  const effTotal = publishMode === 'group' ? groupTotal : total
-  const isDisabled = submitting || effTotal === 0
-    || (publishMode === 'group' && (!groupPreview || groupUnassigned.length > 0))
-    || (progress !== null && !progress.finished)
+  const isDisabled = submitting || total === 0 || (progress !== null && !progress.finished)
 
     // 预计总时长（发前静态估算）：单条间隔×(N-1) + 批间冷却×冷却次数；不含单条发布本身耗时
   const estTotalSeconds = (() => {
@@ -401,13 +325,8 @@ export function BatchPublish() {
           </p>
         </div>
         <div className="text-sm text-slate-500 bg-slate-100 dark:bg-slate-800 px-3 py-1.5 rounded-lg">
-          {selectedAccounts.size} 账号&nbsp;
-          {publishMode === 'group'
-            ? (<>素材组 <b>{groupKey || '未选择'}</b> =&nbsp;
-               <span className="font-semibold text-blue-600 dark:text-blue-400">{groupTotal} 次发布</span>
-               {groupUnassigned.length > 0 && <span className="text-amber-500">（{groupUnassigned.length} 个账号未分配）</span>}</>)
-            : (<>{selectedMaterials.size} 素材 =&nbsp;
-               <span className="font-semibold text-blue-600 dark:text-blue-400">{total} 次发布</span></>)}
+          {selectedAccounts.size} 账号  {selectedMaterials.size} 素材 =&nbsp;
+          <span className="font-semibold text-blue-600 dark:text-blue-400">{total} 次发布</span>
           {dupPairs > 0 && (
             <span className="block mt-0.5 text-xs text-slate-500 dark:text-slate-400">
               其中 {dupPairs} 次该账号已上架过
@@ -457,81 +376,6 @@ export function BatchPublish() {
         <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.05 }} className="vben-card">
           <div className="vben-card-header">
             <h2 className="vben-card-title">选择素材</h2>
-        <div className="flex items-center gap-2 mb-3 text-sm">
-          <span className="text-slate-500">发布方式：</span>
-          <button
-            className={'px-3 py-1 rounded-lg border ' + (publishMode === 'matrix' ? 'bg-blue-500 text-white border-blue-500' : 'border-slate-300 dark:border-slate-600 text-slate-600 dark:text-slate-300')}
-            onClick={() => setPublishMode('matrix')}
-          >常规（每账号发全部素材）</button>
-          <button
-            className={'px-3 py-1 rounded-lg border ' + (publishMode === 'group' ? 'bg-purple-500 text-white border-purple-500' : 'border-slate-300 dark:border-slate-600 text-slate-600 dark:text-slate-300')}
-            onClick={() => setPublishMode('group')}
-          >按组分发（每账号一个变体）</button>
-        </div>
-        {publishMode === 'group' && (
-          <div className="mb-3 space-y-3">
-            <label className="block">
-              <span className="text-sm text-slate-600 dark:text-slate-300">素材组（卡券多变体）</span>
-              <select
-                className="input-ios mt-1 w-full"
-                value={groupKey}
-                onChange={e => { setGroupKey(e.target.value); setGroupPreview(null) }}
-              >
-                <option value="">— 选择组 —</option>
-                {knownGroups.map(g => (
-                  <option key={g.key} value={g.key}>{g.key} · {g.sample.title.slice(0, 36)}（{g.count} 个变体）</option>
-                ))}
-              </select>
-            </label>
-            {groupLoading && <p className="text-sm text-slate-400">预览加载中...</p>}
-            {groupPreview && (
-              <div className="border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden">
-                <table className="w-full text-sm">
-                  <thead className="bg-slate-50 dark:bg-slate-800">
-                    <tr>
-                      <th className="text-left px-3 py-2">账号</th>
-                      {groupPreview.variants.map(v => (
-                        <th key={v.id} className="px-3 py-2 whitespace-nowrap">
-                          #{v.id} ¥{v.price}
-                          <span className="block text-xs text-slate-400 max-w-40 truncate">{v.title.slice(-14)}</span>
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {Array.from(selectedAccounts).map(aid => {
-                      const acc = groupPreview.accounts.find(a => a.account_id === aid)
-                      return (
-                        <tr key={aid} className="border-t border-slate-100 dark:border-slate-800">
-                          <td className="px-3 py-2 whitespace-nowrap">{acc?.account_name || aid}</td>
-                          {groupPreview.variants.map(v => {
-                            const st = groupPreview.matrix[aid]?.[String(v.id)] || { onsale: false, published: false }
-                            const picked = groupOverride[aid] === v.id
-                            return (
-                              <td key={v.id} className="px-2 py-2 text-center">
-                                <button
-                                  onClick={() => setGroupOverride(o => ({ ...o, [aid]: v.id }))}
-                                  className={'px-3 py-1.5 rounded-lg border text-xs ' + (picked ? 'bg-purple-500 text-white border-purple-500' : st.onsale ? 'border-red-300 text-red-400 line-through cursor-not-allowed' : st.published ? 'border-amber-300 text-amber-500' : 'border-slate-300 dark:border-slate-600 text-slate-600 dark:text-slate-300 hover:border-purple-400')}
-                                  disabled={st.onsale}
-                                  title={st.onsale ? '该账号正在售此变体，不能重复发' : st.published ? '发过但已下架，可复用' : '未发过'}
-                                >
-                                  {picked ? '✓ 已选' : st.onsale ? '在售' : st.published ? '发过' : '可选'}
-                                </button>
-                              </td>
-                            )
-                          })}
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-                <p className="text-xs text-slate-400 px-3 py-2">
-                  红色=在售中（禁选）· 黄色=发过已下架（可复用）· 点击单元格为该账号指定变体；变体不足时会出现未分配账号。
-                </p>
-              </div>
-            )}
-          </div>
-        )}
             <div className="flex items-center gap-3">
               <button className="text-sm text-blue-500 hover:underline" onClick={toggleAllMaterials}>
                 {selectedMaterials.size === filteredMaterials.length && filteredMaterials.length > 0 ? '取消全选' : '全选'}
@@ -643,7 +487,7 @@ export function BatchPublish() {
         <button className="btn-ios-primary min-w-48" disabled={isDisabled} onClick={handleSubmit}>
           {submitting
             ? <><Loader2 className="w-4 h-4 animate-spin" />提交中...</>
-            : <><Play className="w-4 h-4" />开始批量发布（{effTotal} 次）</>}
+            : <><Play className="w-4 h-4" />开始批量发布（{total} 次）</>}
         </button>
         <div className="basis-full text-center text-xs text-slate-400">
           单条间隔：每条发完等待，按条生效；批间冷却：每发满 {batchSize > 0 ? batchSize : '—'} 条再额外等待。
