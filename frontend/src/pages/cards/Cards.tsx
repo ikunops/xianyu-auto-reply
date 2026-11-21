@@ -210,6 +210,7 @@ export function Cards() {
     { template: 'f2', title_suffix: '', price: '', remark: '' },
   ])
   const [genSaving, setGenSaving] = useState(false)
+  const [genAllCards, setGenAllCards] = useState<CardData[]>([])
 
   const GEN_TEMPLATES = [
     { key: 'f2', label: 'F2 红火促销' },
@@ -223,7 +224,7 @@ export function Cards() {
     { key: 'e', label: 'E 杂志极简' },
   ]
 
-  const openGenModal = () => {
+  const openGenModal = async () => {
     setGenModalOpen(true)
     setGenSelected(new Set())
     setGenVariants([
@@ -231,10 +232,14 @@ export function Cards() {
       { template: 'f3', title_suffix: '', price: '', remark: '' },
     ])
     setGenCardFilter('')
+    try {
+      const result: CardPaginatedResult = await getCards({ page: 1, page_size: 1000 })
+      setGenAllCards(result.list || [])
+    } catch { addToast({ type: 'error', message: '卡券全量加载失败' }) }
   }
 
   // 弹窗内的卡券过滤（按名称/描述）
-  const genFilteredCards = cards.filter((c): c is CardData & { id: number } => c.id != null && (
+  const genFilteredCards = genAllCards.filter((c): c is CardData & { id: number } => c.id != null && (
     !genCardFilter.trim() ||
     (c.name || '').toLowerCase().includes(genCardFilter.trim().toLowerCase()) ||
     (c.description || '').toLowerCase().includes(genCardFilter.trim().toLowerCase())))
