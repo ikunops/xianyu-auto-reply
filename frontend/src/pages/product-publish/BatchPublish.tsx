@@ -424,10 +424,10 @@ export function BatchPublish() {
                   })
                   const seenGroup = new Set<string>()
                   return sorted.map(m => {
-                    const checked = selectedMaterials.has(m.id)
                     const alreadyPub = isPublishedOnSelected(m)
                     // 组内变体已被任一账号发布过 = 全局已用（提交时后端自动跳过）
                     const globallyUsed = !!m.group_key && (m.published_accounts || []).length > 0
+                    const checked = selectedMaterials.has(m.id) && !globallyUsed
                     const pubBy = (m.published_accounts || []).length > 0
                       ? `已发：${(m.published_accounts || []).join('、')}`
                       : null
@@ -445,8 +445,9 @@ export function BatchPublish() {
                             <Layers className="w-3 h-3" />{groupHeader}
                           </p>
                         )}
-                        <label className={`flex items-center gap-3 p-2.5 rounded-lg cursor-pointer transition-colors ${checked ? 'bg-blue-50 dark:bg-blue-900/20' : 'hover:bg-slate-50 dark:hover:bg-slate-700'} ${globallyUsed ? 'opacity-60' : ''}`}>
+                        <label className={`flex items-center gap-3 p-2.5 rounded-lg cursor-pointer transition-colors ${checked ? 'bg-blue-50 dark:bg-blue-900/20' : 'hover:bg-slate-50 dark:hover:bg-slate-700'} ${globallyUsed ? 'opacity-60 cursor-not-allowed' : ''}`}>
                           <input type="checkbox" className="w-4 h-4 text-blue-600 rounded accent-blue-500"
+                            disabled={globallyUsed}
                             checked={checked} onChange={() => toggleMaterial(m.id)} />
                           {m.images?.[0] ? (
                             <img src={mediaUrl(m.images[0])} alt={m.title} className="w-10 h-10 object-cover rounded-lg flex-shrink-0" />
