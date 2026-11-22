@@ -322,9 +322,7 @@ def _parse_card_slots(card_text: str, card_name: str) -> dict:
             if v > best:
                 best, num, unit = v, str(v), u
     if not num:
-        m = re.search(r"(\d{2,4})", name)
-        if m:
-            num, unit = m.group(1), "套"
+        num, unit = "全", "套"
 
     # 胶囊钩子：从文案里抓数字+关键词（题数/课/章节）
     pills = []
@@ -334,9 +332,15 @@ def _parse_card_slots(card_text: str, card_name: str) -> dict:
     while len(pills) < 3:
         pills.append(["全套资料", "高清完整", "持续更新"][len(pills) % 3])
 
-    burst_n = num or ""
-    zh_m = re.match(r"([\u4e00-\u9fa5]{2,10})", name)
-    title_main = zh_m.group(1)[:5] if zh_m else (name[:5] or "精品课程")
+    burst_n = num
+    zh_m = re.search(r"([\u4e00-\u9fa5]{2,})", name)
+    pfx_m = re.match(r"([A-Za-z0-9]+)", name)
+    if pfx_m and zh_m and name.startswith(pfx_m.group(1)):
+        title_main = (pfx_m.group(1) + zh_m.group(1)[:2])[:6]
+    elif zh_m:
+        title_main = zh_m.group(1)[:5]
+    else:
+        title_main = (name[:5] or "精品课程")
     return {
         "BADGE": name[:14],
         "TITLE": title_main,
@@ -381,7 +385,9 @@ def _parse_resource_lines(text: str) -> list[str]:
     return out
 
 
-_FILLER_ROWS = ["高清课程视频", "配套课件讲义", "课程目录清单", "专属转存链接", "售后答疑指导", "多端随时观看", "永久保存不过期", "持续更新服务"]
+_FILLER_ROWS = ["高清课程视频", "配套课件讲义", "课程目录清单", "专属转存链接",
+                "售后答疑指导", "多端随时观看", "永久保存不过期", "持续更新服务",
+                "名师实战讲解", "重点标注笔记", "案例实操演示", "学习交流群"]
 
 
 def _klabel_of(name: str) -> tuple[str, str]:
@@ -394,9 +400,12 @@ def _klabel_of(name: str) -> tuple[str, str]:
 def _build_complex_slots(template: str, name: str, text: str, num: str, unit: str, pills: list[str]) -> dict:
     """A-E 模板槽位构造：全部字段保证有值，资源行不足用通用行补齐"""
     main = name
-    zh = re.match(r"([\u4e00-\u9fa5]{2,10})", name)
-    if zh:
-        main = zh.group(1)
+    zh_pfx = re.match(r"([A-Za-z0-9]+)", name)
+    zh_seg = re.search(r"([\u4e00-\u9fa5]{2,})", name)
+    if zh_pfx and zh_seg:
+        main = (zh_pfx.group(1) + zh_seg.group(1)[:2])[:6]
+    elif zh_seg:
+        main = zh_seg.group(1)[:5]
     n_res = int(num) if num.isdigit() else 12
     res_lines = _parse_resource_lines(text)
 
