@@ -110,9 +110,9 @@ class BatchPublishRequest(BaseModel):
     batch_size: int = Field(0, ge=0, description="每批发布条数，0=不分批")
     rest_seconds: int = Field(0, ge=0, description="批间冷却秒数（每发满一批后休息）")
     item_interval_seconds: int = Field(0, ge=0, description="单条间隔秒数（每条发布完成后等待，按条生效）")
-    publish_mode: str = Field("matrix", description="matrix=全账号×全素材(默认)；group=素材组按账号分配")
+    publish_mode: str = Field("auto", description="已废弃：后端自动按组去重分配")
     account_material_map: Optional[Dict[str, List[int]]] = Field(
-        None, description="组模式分配：{account_id: [material_id,...]}，publish_mode=group 时必传"
+        None, description="可选的手动分配覆盖；不传则后端自动按组去重+轮流分配"
     )
 
 
@@ -768,31 +768,37 @@ async def publish_batch(
     if not materials:
         return ApiResponse(success=False, message="没有找到有效的素材")
 
-    # 组模式：校验映射合法性并组装 {account_id: [material_dict]}
-    amap_dicts: Dict[str, List[dict]] | None = None
-    if req.publish_mode == "group":
-        if not req.account_material_map:
-            return ApiResponse(success=False, message="组模式必须传 account_material_map")
-        mat_by_id = {m["id"]: m for m in materials}
-        amap_dicts = {}
-        for acc_id, mids in req.account_material_map.items():
-            if acc_id not in req.account_ids:
-                return ApiResponse(success=False, message=f"映射中的账号 {acc_id} 不在 account_ids 里")
-            missing = [mid for mid in mids if mid not in mat_by_id]
-            if missing:
-                return ApiResponse(success=False, message=f"素材 {missing} 不在 material_ids 里")
-            amap_dicts[acc_id] = [mat_by_id[mid] for mid in mids]
-        if sum(len(v) for v in amap_dicts.values()) == 0:
-            return ApiResponse(success=False, message="组模式分配为空，没有可发布的任务")
+    # 素材组自动去重：组内变体全局单次使用——已有成功发布记录的变体跳过；
+    # 剩余组内变体按账号顺序轮流分配（单账号则全拿）；非组素材每账号都发（现状保持）。
+    grouped_mats = [m for m in materials if m.get("group_key")]
+    published_variants: set[int] = set()
+    if grouped_mats:
+        # 在售判定链与前端 published_accounts 一致（复用 _build_published_map）：
+        # success 日志 → 最近 item_id → 仍存在于商品目录且未下架；下架后变体自动可复用
+        _pm = ProductMaterialService(session)
+        _pub_map = await _pm._build_published_map([m["id"] for m in grouped_mats])
+        published_variants = {mid for mid, accs in _pub_map.items() if accs}
+    skipped_mats = [m for m in grouped_mats if m["id"] in published_variants]
+    available_grouped = [m for m in grouped_mats if m["id"] not in published_variants]
+    non_group_mats = [m for m in materials if not m.get("group_key")]
+
+    amap_dicts: Dict[str, List[dict]] = {aid: list(non_group_mats) for aid in req.account_ids}
+    _idx = 0
+    for m in available_grouped:
+        aid = req.account_ids[_idx % len(req.account_ids)]
+        amap_dicts[aid].append(m)
+        _idx += 1
 
     batch_id = str(uuid.uuid4())
+    _acc_expected = {aid: len(amap_dicts.get(aid, [])) for aid in req.account_ids}
     await PublishBatchStatusService.init_batch(
         batch_id=batch_id,
         account_ids=req.account_ids,
-        material_count=len(materials),
+        material_count=0,
         batch_size=req.batch_size,
         rest_seconds=req.rest_seconds,
         item_interval_seconds=req.item_interval_seconds,
+        account_expected=_acc_expected,
     )
 
     # 创建后台任务
@@ -808,12 +814,18 @@ async def publish_batch(
         account_material_map=amap_dicts,
     )
 
+    _total_plan = sum(len(amap_dicts.get(aid, [])) for aid in req.account_ids)
+    _skip_msg = ""
+    if skipped_mats:
+        _names = "、".join(m["title"][:16] for m in skipped_mats[:3])
+        _skip_msg = f"；自动跳过 {len(skipped_mats)} 条已发布过的组内变体（{_names}{'等' if len(skipped_mats) > 3 else ''}）"
     return ApiResponse(
         success=True,
-        message=f"批量发布任务已提交，共 {len(req.account_ids)} 个账号 × {len(materials)} 件商品",
+        message=f"批量发布任务已提交，共 {_total_plan} 次发布{_skip_msg}",
         data={
             "batch_id": batch_id,
-            "total": len(req.account_ids) * len(materials),
+            "total": _total_plan,
+            "skipped": [{"id": m["id"], "title": m["title"]} for m in skipped_mats],
         },
     )
 
@@ -936,7 +948,10 @@ async def get_batch_status(
         material_count = int(batch_snapshot.get("material_count") or 0)
         account_order = batch_snapshot.get("account_order") or []
         account_sync_map = batch_snapshot.get("accounts") or {}
-        expected_total = material_count * len(account_order)
+        expected_total = sum(
+            int((batch_snapshot.get("accounts") or {}).get(aid, {}).get("material_count") or 0)
+            for aid in account_order
+        )
         if expected_total > total:
             total = expected_total
             pending = max(total - success - failed - publishing, 0)
