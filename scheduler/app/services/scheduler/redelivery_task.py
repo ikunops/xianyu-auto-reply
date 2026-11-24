@@ -806,15 +806,33 @@ class RedeliveryTask:
             
             if not result.get("success"):
                 error_msg = result.get("message", "创建会话失败")
-                # 「WebSocket 未连接」是临时错误（重启/重连窗口期），
-                # 不写永久占位chat_id——账号重连后应允许重试；
-                # 订单本身有冷却机制（120s）防止频繁重试。
-                if "未连接" in error_msg:
-                    logger.warning(
-                        f"[定时补发货] 订单 {order.order_no} 账号 WebSocket 未连接（临时），"
-                        f"不写占位，下轮重试"
-                    )
-                    return False, f"创建会话失败: {error_msg}"
+                code = result.get("code")
+                # 临时性错误（WS未连接/断连窗口导致的超时/连接错误）不写永久占位——
+                # 重连后即可成功，写占位会让订单永远无法自动发货；
+                # 订单冷却机制（120s）防止频繁重试；重试计数防确定性失败无限循环。
+                if "未连接" in error_msg or code in (503, 504) or "超时" in error_msg:
+                    retry_count = int((order.metadata_json or {}).get("chat_create_retries") or 0)
+                    if retry_count >= 10:
+                        logger.error(
+                            f"[定时补发货] 订单 {order.order_no} 创建会话已重试 {retry_count} 次"
+                            f"仍失败（临时错误），写占位停止重试: {error_msg}"
+                        )
+                    else:
+                        logger.warning(
+                            f"[定时补发货] 订单 {order.order_no} 创建会话临时失败（第{retry_count + 1}次），"
+                            f"不写占位，下轮重试: {error_msg}"
+                        )
+                        _meta = dict(order.metadata_json or {})
+                        _meta["chat_create_retries"] = retry_count + 1
+                        from sqlalchemy import update as _upd
+                        await session.execute(
+                            _upd(XYOrder)
+                            .where(XYOrder.order_no == order.order_no)
+                            .values(metadata_json=_meta)
+                        )
+                        await session.commit()
+                        order.metadata_json = _meta
+                        return False, f"创建会话失败: {error_msg}"
                 logger.warning(
                     f"[定时补发货] 订单 {order.order_no} 创建会话失败: {error_msg}，"
                     f"写入占位chat_id避免重复尝试"
