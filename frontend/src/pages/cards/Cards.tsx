@@ -210,6 +210,7 @@ export function Cards() {
     { template: 'f2', title_suffix: '', price: '', remark: '' },
   ])
   const [genSaving, setGenSaving] = useState(false)
+  const [genProgress, setGenProgress] = useState<{ done: number; total: number; ok: number; fail: number } | null>(null)
   const [genAllCards, setGenAllCards] = useState<CardData[]>([])
 
   const GEN_TEMPLATES = [
@@ -264,19 +265,26 @@ export function Cards() {
       remark: v.remark.trim() || undefined,
     }))
     setGenSaving(true)
+    setGenProgress({ done: 0, total: genSelected.size, ok: 0, fail: 0 })
     try {
-      let okCount = 0, failCount = 0
+      // 逐张串行渲染（每变体几十秒），实时回写进度；结束 toast 口径按「张」计
+      const total = genSelected.size
+      let okCards = 0, failCards = 0, done = 0
+      const failedIds: number[] = []
       for (const cardId of genSelected) {
         try {
           const res = await generateGroupVariants('card' + cardId, { card_ids: [cardId], variants })
-          if (res.success) okCount += variants.length; else failCount += 1
-        } catch { failCount += 1 }
+          if (res.success) okCards += 1; else { failCards += 1; failedIds.push(cardId) }
+        } catch { failCards += 1; failedIds.push(cardId) }
+        done += 1
+        setGenProgress({ done, total, ok: okCards, fail: failCards })
       }
-      if (failCount === 0) addToast({ type: 'success', message: `已为 ${okCount} 张卡券生成 ${genSelected.size} 组变体（图/标题/价格按模板区分）` })
-      else addToast({ type: 'warning', message: `成功 ${okCount} 张，失败 ${failCount} 张` })
-      if (okCount > 0) setGenModalOpen(false)
+      if (failCards === 0) addToast({ type: 'success', message: `已为 ${okCards} 张卡券各生成 ${variants.length} 个变体素材（共 ${okCards * variants.length} 个）` })
+      else addToast({ type: 'warning', message: `生成完成：成功 ${okCards} 张，失败 ${failCards} 张（#${failedIds.join(' #')}），可稍后单独重试` })
+      if (okCards > 0) setGenModalOpen(false)
     } finally {
       setGenSaving(false)
+      setGenProgress(null)
     }
   }
 
@@ -712,12 +720,12 @@ export function Cards() {
 
       {/* 生成多素材弹窗 */}
       {genModalOpen && (
-        <div className="modal-overlay" onClick={() => setGenModalOpen(false)}>
+        <div className="modal-overlay" onClick={() => { if (!genSaving) setGenModalOpen(false) }}>
           <div className="modal-content !max-w-4xl" onClick={e => e.stopPropagation()}>
             {/* 固定头部 */}
             <div className="flex items-center justify-between px-5 pt-4 pb-3 border-b border-slate-200 dark:border-slate-700 flex-shrink-0">
               <h2 className="modal-title">生成多素材（一卡多变体）</h2>
-              <button className="text-slate-400 hover:text-slate-600 text-lg leading-none" onClick={() => setGenModalOpen(false)}>✕</button>
+              <button className="text-slate-400 hover:text-slate-600 text-lg leading-none" onClick={() => { if (!genSaving) setGenModalOpen(false) }}>✕</button>
             </div>
 
             {/* 说明（完整显示） */}
@@ -851,8 +859,14 @@ export function Cards() {
 
             {/* 固定底部按钮条 */}
             <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 flex-shrink-0 rounded-b-lg">
-              <span className="mr-auto text-xs text-slate-400">将为每张选中卡券生成 {genVariants.length} 个变体素材</span>
-              <button className="btn-ios-secondary" onClick={() => setGenModalOpen(false)}>取消</button>
+              {genProgress ? (
+                <span className="mr-auto text-xs text-purple-600 font-medium">
+                  生成中 {genProgress.done}/{genProgress.total} 张（成功 {genProgress.ok} · 失败 {genProgress.fail}）—— 每变体需渲染几十秒，请勿关闭
+                </span>
+              ) : (
+                <span className="mr-auto text-xs text-slate-400">将为每张选中卡券生成 {genVariants.length} 个变体素材</span>
+              )}
+              <button className="btn-ios-secondary" disabled={genSaving} onClick={() => { if (!genSaving) setGenModalOpen(false) }}>取消</button>
               <button className="btn-ios-primary" disabled={genSaving || genSelected.size === 0} onClick={handleGenerate}>
                 {genSaving ? '生成中...' : `为 ${genSelected.size} 张卡券生成变体`}
               </button>
