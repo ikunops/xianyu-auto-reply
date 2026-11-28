@@ -47,6 +47,9 @@ class XianyuPublisher:
         self.current_cookie: Optional[str] = None
         self.temp_image_paths: list[str] = []
         self.static_root = Path(static_root) if static_root else None
+        # 运行时类目黑名单：发布被拦（网页版不支持）的类目累计进来，后续发布与重选时跳过。
+        # 推荐类目列表随标题变，静态名单 BLOCKED_CATEGORIES 覆盖不全（2026-11-24 AI实操课被拦）。
+        self._blocked_categories: set[str] = set()
 
     async def _resolve_upload_image_path(self, image_path: str) -> str:
         if re.match(r"^https?://", image_path, re.IGNORECASE):
@@ -423,7 +426,25 @@ class XianyuPublisher:
             await self._set_item_address(item_data)
 
             await _stage("submit")
-            await self._click_publish_button(result)
+            # 2026-11-28：发布被拦（类目受限）不再直接判失败——把当前类目记入
+            # 运行时黑名单、重选类目后再点发布，最多 3 次。此前 AI 类标题推荐
+            # 类目全是受限类目时，一次被拦整条报废。
+            for _pub_attempt in range(1, 4):
+                result.pop("failure_reason", None)
+                await self._click_publish_button(result)
+                if result.get("success") or result.get("failure_reason") != "category_blocked_on_web":
+                    break
+                _blocked_cat = await self._get_selected_category_text()
+                if _blocked_cat:
+                    self._blocked_categories.add(_blocked_cat)
+                logger.warning(
+                    f"⚠️ 发布被拦（第{_pub_attempt}/3次）：类目「{_blocked_cat or '未知'}」已记入黑名单，重选类目后重试"
+                )
+                await asyncio.sleep(2)
+                await self._select_category()
+                if await self._category_restricted():
+                    logger.error("❌ 重选类目后受限提示仍在，停止重试")
+                    break
 
             logger.info("\n" + "=" * 80)
             logger.info("📝 发布流程完成")
@@ -1450,6 +1471,26 @@ class XianyuPublisher:
                 logger.warning(f"⚠️ 打开类目下拉失败: {exc}")
                 return False
 
+        # 优先走「输入搜索」：推荐类目列表随标题变（AI 类标题推荐出来的全是受限的
+        # AI 服务类目，「电子资料」等安全类目可能根本不在列表里），而 antd Select
+        # 的搜索框能搜全量类目树。输入后候选被过滤，再走下方同一套点选校验；
+        # 搜索不生效（不支持搜索/无匹配）就清空输入回退到滚动遍历，行为不变。
+        try:
+            search_input = await self.page.query_selector(
+                '[class*="categor"] .ant-select-selector input'
+            )
+            if search_input:
+                await search_input.fill(name)
+                await asyncio.sleep(1.8)
+                if await self._find_dropdown_option(name) is None:
+                    try:
+                        await search_input.fill("")
+                    except Exception:
+                        pass
+                    await asyncio.sleep(0.8)
+        except Exception:
+            pass
+
         await asyncio.sleep(1.5)
         for attempt in range(6):
             # 必须用「真实鼠标点击」：实测 JS 的 el.click() 只会改下拉的显示值，
@@ -1596,6 +1637,9 @@ class XianyuPublisher:
         # 1) 点名尝试：按优先级打开下拉点选，再校验「确实选中 + 不受限」
         for name in self.PREFERRED_CATEGORY_ORDER:
             tried.append(name)
+            if name in self._blocked_categories:
+                logger.info(f"⏭️ 跳过已被发布拦截过的类目「{name}」")
+                continue
             if not await self._pick_category_by_name(name):
                 continue
             current = await self._confirm_category_selected(name)
@@ -1605,7 +1649,7 @@ class XianyuPublisher:
                     % (name, await self._get_selected_category_text())
                 )
                 continue
-            if not best_effort:
+            if not best_effort and current not in self._blocked_categories:
                 best_effort = current
             if await self._category_restricted():
                 logger.warning(f"⚠️ 类目「{current}」网页版受限，继续尝试其他类目")
@@ -1615,7 +1659,8 @@ class XianyuPublisher:
 
         # 2) 兜底：直接枚举页面级可见下拉的全部候选，按优先级逐个点选
         if await self._open_category_dropdown():
-            options = await self._get_leaf_category_options(exclude_texts=set(tried))
+            options = await self._get_leaf_category_options(
+                exclude_texts=set(tried) | self._blocked_categories)
             options = self._order_category_options(options)
             logger.info("兜底候选 %d 个: %s" % (len(options), [t for t, _ in options][:12]))
             for text, element in options:
@@ -1627,7 +1672,7 @@ class XianyuPublisher:
                 current = await self._confirm_category_selected(text)
                 if not current:
                     continue
-                if not best_effort:
+                if not best_effort and current not in self._blocked_categories:
                     best_effort = current
                 if not await self._category_restricted():
                     logger.info(f"✅ 步骤6已选择分类(兜底): {current}")
@@ -1977,20 +2022,22 @@ class XianyuPublisher:
         logger.info("\n[步骤14] 🎯 点击发布按钮...")
 
         # 原来这里只 query_selector('text=...') 不判可见性，DOM 里有残留节点就命中，
-        # 然后盲点 retry_options[0]，会把已经选好的类目覆盖成另一个受限类目 → 改成按受限名单判断
+        # 然后盲点 retry_options[0]，会把已经选好的类目覆盖成另一个受限类目。
+        # 2026-11-28：旧逻辑拿硬编码 BLOCKED_CATEGORIES 判断「残留提示」，但受限类目
+        # 会随平台调整新增（如「AI办公提效工具」不在名单里）→ 误放行必被拦。
+        # 受限文案随真实选中类目出现/消失（见 _category_restricted 注释），所以只要
+        # 提示还在页面上，就视为当前类目受限：先改选再发布；改选失败由发布后
+        # 的被拦重试循环兜底。
         if await self._category_restricted():
             current_cat = await self._get_current_category_text(['[class*="categoryText"]', '[class*="category"]'])
-            blocked = any(b in (current_cat or '') for b in self.BLOCKED_CATEGORIES)
-            if current_cat and not blocked:
-                logger.info(f"当前分类「{current_cat}」不在受限名单，判定为残留提示，保留当前分类")
+            logger.warning(f"⚠️ 发布前检测到类目受限提示（当前分类「{current_cat or '未知'}」），先改选类目")
+            if await self._pick_category_by_name(self.PREFERRED_CATEGORY) and not await self._category_restricted():
+                logger.info(f"✅ 已改选 {self.PREFERRED_CATEGORY}")
             else:
-                logger.warning(f"⚠️ 当前分类「{current_cat or '未知'}」受网页版限制，改选 {self.PREFERRED_CATEGORY}")
-                if not await self._pick_category_by_name(self.PREFERRED_CATEGORY):
-                    logger.error(f"❌ 未能改选 {self.PREFERRED_CATEGORY}，继续尝试发布")
-                elif await self._category_restricted():
-                    logger.error(f"❌ {self.PREFERRED_CATEGORY} 仍受限，继续尝试发布")
-                else:
-                    logger.info(f"✅ 已改选 {self.PREFERRED_CATEGORY}")
+                logger.warning(f"⚠️ 快速改选 {self.PREFERRED_CATEGORY} 未通过校验，执行完整类目重选")
+                await self._select_category()
+                if await self._category_restricted():
+                    logger.error("❌ 改选后受限提示仍在，继续尝试发布（由被拦重试兜底）")
 
         publish_selectors = [
             '.publish-button--KBpTVopQ',
