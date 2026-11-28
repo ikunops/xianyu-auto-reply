@@ -38,7 +38,7 @@ from common.utils.time_utils import get_beijing_now, get_beijing_now_naive
 _BATCH_SIZE = 1000
 
 # 备份文件与备份日志的保留天数，超过该天数的备份文件与日志记录会被自动清理
-_RETENTION_DAYS = 10
+_RETENTION_DAYS = 3
 
 
 def _is_log_table(table: str) -> bool:
@@ -403,13 +403,16 @@ class DbBackupTaskService:
             if backup_root.is_dir():
                 cutoff_ts = cutoff.timestamp()
                 removed = 0
-                for file in backup_root.glob("backup_*.sql.gz"):
-                    try:
-                        if file.is_file() and file.stat().st_mtime < cutoff_ts:
-                            file.unlink()
-                            removed += 1
-                    except Exception as file_exc:
-                        logger.warning(f"【{self.task_name}】删除过期备份文件失败 {file.name}: {file_exc}")
+                # 同时匹配 SQLite(.db) 与旧 MySQL(.sql.gz) 两种备份格式——
+                # 历史 bug：只匹配 .sql.gz 导致 SQLite 备份从未被清理（521 个文件堆到 12G）
+                for pattern in ("backup_*.db", "backup_*.sql.gz"):
+                    for file in backup_root.glob(pattern):
+                        try:
+                            if file.is_file() and file.stat().st_mtime < cutoff_ts:
+                                file.unlink()
+                                removed += 1
+                        except Exception as file_exc:
+                            logger.warning(f"【{self.task_name}】删除过期备份文件失败 {file.name}: {file_exc}")
                 if removed:
                     logger.info(f"【{self.task_name}】已清理 {removed} 个超过 {_RETENTION_DAYS} 天的备份文件")
         except Exception as exc:
