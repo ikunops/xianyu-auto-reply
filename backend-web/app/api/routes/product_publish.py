@@ -801,6 +801,18 @@ async def publish_batch(
         amap_dicts[aid].append(m)
         _idx += 1
 
+    # 并行批次校验：同一账号不能同时在两个进行中的批次里发布
+    _running = await PublishBatchStatusService.running_accounts()
+    _conflict = [a for a in req.account_ids if a in _running]
+    if _conflict:
+        return ApiResponse(
+            success=False,
+            message=(
+                "账号 " + "、".join(_conflict)[:60]
+                + " 正在其它批次中发布，请等该账号空闲后再提交；不同账号可同时提交多个批次并行发布"
+            ),
+        )
+
     batch_id = str(uuid.uuid4())
     _acc_expected = {aid: len(amap_dicts.get(aid, [])) for aid in req.account_ids}
     await PublishBatchStatusService.init_batch(
@@ -1241,6 +1253,11 @@ async def _run_batch_publish_background(
         except Exception as e:
             logger.error(f"批量发布后台任务异常: {e}\n{traceback.format_exc()}")
             await PublishBatchStatusService.clear_batch(batch_id)
+        finally:
+            try:
+                await PublishBatchStatusService.mark_batch_done(batch_id)
+            except Exception:
+                pass
 
 
 # ==================== 售罄自动重发（个人账号用重发次数模拟库存） ====================

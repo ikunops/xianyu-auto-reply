@@ -51,8 +51,8 @@ const STAGE_LABELS: Record<string, string> = {
 }
 const stageLabelOf = (key?: string) => (key ? STAGE_LABELS[key] || key : '未记录节点')
 
-// sessionStorage 键名：保存进行中的 batch_id
-const BATCH_ID_STORAGE_KEY = 'batch_publish_active_batch_id'
+// sessionStorage 键名：保存进行中的 batch_id 列表（多批次并行）
+const BATCH_IDS_STORAGE_KEY = 'batch_publish_active_batch_ids'
 
 export function BatchPublish() {
   const { addToast } = useUIStore()
@@ -72,6 +72,8 @@ export function BatchPublish() {
   const [loadingMaterials, setLoadingMaterials] = useState(true)
   const [submitting, setSubmitting] = useState(false)
   const [progress, setProgress] = useState<BatchProgress | null>(null)
+  // 并行批次列表：提交新批次时，仍在跑的旧批次挪进来继续轮询
+  const [bgBatches, setBgBatches] = useState<{ batch_id: string; progress: BatchProgress | null }[]>([])
   const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const [materialSearch, setMaterialSearch] = useState('')
   const accountNameMap = new Map(accounts.map((account: any) => [account.id, account.note || account.id]))
@@ -94,14 +96,22 @@ export function BatchPublish() {
     return 'badge-secondary'
   }
 
-  /** 清除 sessionStorage 中的 batch_id */
-  const clearStoredBatchId = useCallback(() => {
-    try { sessionStorage.removeItem(BATCH_ID_STORAGE_KEY) } catch { /* ignore */ }
+  /** 追加 batch_id 到 sessionStorage（多批次并行，最多保留 8 个） */
+  const storeBatchId = useCallback((batchId: string) => {
+    try {
+      const raw = sessionStorage.getItem(BATCH_IDS_STORAGE_KEY)
+      const arr: string[] = raw ? JSON.parse(raw) : []
+      sessionStorage.setItem(BATCH_IDS_STORAGE_KEY, JSON.stringify([...arr.filter(x => x !== batchId), batchId].slice(-8)))
+    } catch { /* ignore */ }
   }, [])
 
-  /** 保存 batch_id 到 sessionStorage */
-  const storeBatchId = useCallback((batchId: string) => {
-    try { sessionStorage.setItem(BATCH_ID_STORAGE_KEY, batchId) } catch { /* ignore */ }
+  /** 从 sessionStorage 移除指定 batch_id */
+  const removeStoredBatchId = useCallback((batchId: string) => {
+    try {
+      const raw = sessionStorage.getItem(BATCH_IDS_STORAGE_KEY)
+      const arr: string[] = raw ? JSON.parse(raw) : []
+      sessionStorage.setItem(BATCH_IDS_STORAGE_KEY, JSON.stringify(arr.filter(x => x !== batchId)))
+    } catch { /* ignore */ }
   }, [])
 
   /** 启动轮询批量发布进度 */
@@ -115,6 +125,7 @@ export function BatchPublish() {
           setProgress(res.data)
           if (res.data.finished) {
             if (pollingRef.current) clearInterval(pollingRef.current)
+            removeStoredBatchId(batchId)
             const syncFailedCount = res.data.account_statuses.filter(item => item.sync_status === 'failed').length
             const syncUnknownCount = res.data.account_statuses.filter(item => item.sync_status === 'unknown').length
             const syncProblemCount = syncFailedCount + syncUnknownCount
@@ -134,7 +145,30 @@ export function BatchPublish() {
         }
       } catch { /* 静默处理轮询错误 */ }
     }, 3000)
-  }, [addToast])
+  }, [addToast, removeStoredBatchId])
+
+  // 并行批次轮询：每 3 秒刷新各旧批次进度；失效则移除
+  useEffect(() => {
+    if (bgBatches.length === 0) return
+    const timer = setInterval(async () => {
+      for (const bg of bgBatches) {
+        try {
+          const res = await getBatchStatus(bg.batch_id)
+          if (res.success) {
+            if (res.data.finished && !bg.progress?.finished) {
+              addToast({ type: res.data.failed === 0 ? 'success' : 'warning', message: `并行批次完成：成功 ${res.data.success} 条，失败 ${res.data.failed} 条` })
+              removeStoredBatchId(bg.batch_id)
+            }
+            setBgBatches(prev => prev.map(x => x.batch_id === bg.batch_id ? { ...x, progress: res.data } : x))
+          } else {
+            setBgBatches(prev => prev.filter(x => x.batch_id !== bg.batch_id))
+            removeStoredBatchId(bg.batch_id)
+          }
+        } catch { /* 忽略本轮 */ }
+      }
+    }, 3000)
+    return () => clearInterval(timer)
+  }, [bgBatches, addToast, removeStoredBatchId])
 
   useEffect(() => {
     getAccountDetails()
@@ -144,28 +178,25 @@ export function BatchPublish() {
       .then(res => { if (res.success) setMaterials(res.data.list); setLoadingMaterials(false) })
       .catch(() => { setLoadingMaterials(false) })
 
-    // 恢复未完成的批量发布任务轮询
+    // 恢复所有未完成的批量发布任务（多批次并行）：最后一个为主卡片，其余进并行列表
     try {
-      const savedBatchId = sessionStorage.getItem(BATCH_ID_STORAGE_KEY)
-      if (savedBatchId) {
-        // 先查询一次状态，确认任务仍有效后再启动轮询
-        getBatchStatus(savedBatchId).then(res => {
-          if (res.success && !res.data.finished) {
+      const raw = sessionStorage.getItem(BATCH_IDS_STORAGE_KEY)
+      const ids: string[] = raw ? JSON.parse(raw) : []
+      ids.forEach((bid, i) => {
+        getBatchStatus(bid).then(res => {
+          if (!res.success) { removeStoredBatchId(bid); return }
+          if (i === ids.length - 1) {
             setProgress(res.data)
-            startPolling(savedBatchId)
-          } else if (res.success && res.data.finished) {
-            // 任务已完成，显示最终状态
-            setProgress(res.data)
+            if (!res.data.finished) startPolling(bid)
           } else {
-            // 任务已失效，清除缓存以便提交新任务
-            clearStoredBatchId()
+            setBgBatches(prev => [...prev, { batch_id: bid, progress: res.data }])
           }
         }).catch(() => { /* 查询失败，保留缓存下次再试 */ })
-      }
+      })
     } catch { /* ignore */ }
 
     return () => { if (pollingRef.current) clearInterval(pollingRef.current) }
-  }, [startPolling, clearStoredBatchId])
+  }, [startPolling, removeStoredBatchId])
 
   /** 提交批量发布任务 */
   const handleSubmit = async () => {
@@ -187,6 +218,10 @@ export function BatchPublish() {
         const accountCount = selectedAccounts.size
         const materialCountPerAccount = accountCount > 0 ? Math.floor(totalCount / accountCount) : 0
         if (batchId) {
+          // 上一批还在跑 → 挪到并行批次列表，主卡片让给新批次
+          if (progress && !progress.finished) {
+            setBgBatches(prev => [...prev, { batch_id: progress.batch_id, progress }])
+          }
           storeBatchId(batchId)
           setProgress({
             batch_id: batchId,
@@ -280,7 +315,8 @@ export function BatchPublish() {
   }
 
 
-  const isDisabled = submitting || total === 0 || (progress !== null && !progress.finished)
+  // 并行批次：允许在上一批进行中提交新批次（同账号冲突由后端校验拦截）
+  const isDisabled = submitting || total === 0
 
     // 预计总时长（发前静态估算）：单条间隔×(N-1) + 批间冷却×冷却次数；不含单条发布本身耗时
   const estTotalSeconds = (() => {
@@ -537,6 +573,36 @@ export function BatchPublish() {
       </div>
 
       {/* 进度面板 */}
+      {bgBatches.length > 0 && (
+        <div className="vben-card">
+          <div className="vben-card-body !py-3">
+            <div className="flex items-center justify-between mb-2">
+              <h3 className="text-sm font-semibold text-slate-700 dark:text-slate-200">并行批次（{bgBatches.length}）</h3>
+              <span className="text-xs text-slate-400">与其他批次同时发布中 · 每 3 秒刷新</span>
+            </div>
+            <div className="space-y-2">
+              {bgBatches.map(bg => (
+                <div key={bg.batch_id} className="flex items-center gap-3 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2 bg-slate-50/70 dark:bg-slate-800/50">
+                  {bg.progress && !bg.progress.finished
+                    ? <Loader2 className="w-4 h-4 animate-spin text-blue-500 flex-none" />
+                    : <CheckCircle className="w-4 h-4 text-emerald-500 flex-none" />}
+                  <span className="text-xs text-slate-500 font-mono flex-none">{bg.batch_id.slice(0, 8)}</span>
+                  {bg.progress && (
+                    <span className="text-xs text-slate-600 dark:text-slate-300 min-w-0 truncate">
+                      成功 <b className="text-emerald-600">{bg.progress.success}</b> · 失败 <b className="text-amber-600">{bg.progress.failed}</b> / 总 {bg.progress.total}
+                      {bg.progress.finished && <span className="ml-2 badge-success">已完成</span>}
+                    </span>
+                  )}
+                  <button
+                    className="ml-auto text-xs text-slate-400 hover:text-red-500 flex-none"
+                    onClick={() => { setBgBatches(prev => prev.filter(x => x.batch_id !== bg.batch_id)); removeStoredBatchId(bg.batch_id) }}
+                  >移除</button>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
       {progress && (
         <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="vben-card">
           <div className="vben-card-header">

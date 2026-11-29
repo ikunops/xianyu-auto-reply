@@ -30,12 +30,14 @@ class PublishBatchStatusService:
         batch_size: int = 0,
         rest_seconds: int = 0,
         item_interval_seconds: int = 0,
+        account_expected: dict[str, int] | None = None,
     ) -> None:
         unique_account_ids = list(dict.fromkeys(account_ids))
+        _exp = account_expected or {}
         accounts = {
             account_id: {
                 "account_id": account_id,
-                "material_count": material_count,
+                "material_count": _exp.get(account_id, material_count),
                 "sync_status": "pending",
                 "sync_message": "等待该账号发布完成后自动获取商品",
                 "sync_total_count": 0,
@@ -108,6 +110,25 @@ class PublishBatchStatusService:
     async def clear_batch(cls, batch_id: str) -> None:
         async with cls._lock:
             cls._cache.pop(batch_id, None)
+
+    @classmethod
+    async def mark_batch_done(cls, batch_id: str) -> None:
+        """批次执行结束（成功/异常均调用）：不再视为进行中，用于并行提交的账号占用校验"""
+        async with cls._lock:
+            snap = cls._cache.get(batch_id)
+            if snap is not None:
+                snap["done"] = True
+
+    @classmethod
+    async def running_accounts(cls) -> set:
+        """仍在进行中（未 done）的批次占用的账号集合"""
+        async with cls._lock:
+            cls._cleanup_locked()
+            out: set = set()
+            for rec in cls._cache.values():
+                if not rec.get("done"):
+                    out.update(rec.get("account_order") or [])
+            return out
 
     @classmethod
     async def _update_account(cls, batch_id: str, account_id: str, **kwargs: Any) -> None:

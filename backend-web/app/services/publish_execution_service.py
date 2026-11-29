@@ -29,6 +29,25 @@ from common.services.publish_execution_service import (
 )
 from common.services.xianyu_publish_service import create_xianyu_publisher
 
+_publish_semaphore: Optional[asyncio.Semaphore] = None
+
+
+def _get_publish_semaphore() -> asyncio.Semaphore:
+    """账号级发布并发闸门：限制同一时刻正在发布的账号数（跨批次共享）。
+
+    XIANYU_MAX_PARALLEL_ACCOUNTS 环境变量可调，默认 3——
+    上限过高会叠加内存（每账号一个 chromium ≈ 200-300MB）并增加风控暴露面。
+    """
+    global _publish_semaphore
+    if _publish_semaphore is None:
+        import os
+        try:
+            limit = max(1, int(os.environ.get("XIANYU_MAX_PARALLEL_ACCOUNTS", "3")))
+        except ValueError:
+            limit = 3
+        _publish_semaphore = asyncio.Semaphore(limit)
+    return _publish_semaphore
+
 
 from common.utils.time_utils import safe_isoformat
 class PublishLogService:
@@ -178,8 +197,8 @@ class PublishExecutorService:
                 account_map[row.account_id] = row
         return account_map
 
-    async def _sync_account_items_after_publish(self, account_id: str, account: XYAccount) -> Dict[str, Any]:
-        item_svc = ItemService(self.session)
+    async def _sync_account_items_after_publish(self, account_id: str, account: XYAccount, session: AsyncSession = None) -> Dict[str, Any]:
+        item_svc = ItemService(session or self.session)
         try:
             sync_result = await item_svc.fetch_all_items_from_account(account=account)
             sync_status = "success" if sync_result.get("success") else "failed"
@@ -238,12 +257,15 @@ class PublishExecutorService:
         item_interval_seconds: int = 0,
         account_material_map: Dict[str, List[dict]] = None,
     ) -> Dict[str, Any]:
-        """批量发布（多账号×多商品，每账号复用同一浏览器实例）
+        """批量发布（多账号×多商品）
+
+        2026-11-29 起账号级并行：每个账号一个独立协程 + 独立DB会话 + 独立浏览器实例，
+        全局并发账号数由 XIANYU_MAX_PARALLEL_ACCOUNTS 控制（默认3，跨批次共享闸门）；
+        账号内部仍逐条串行（保留单条间隔/批间冷却节奏，避免同账号并发发布触发风控）。
+        不同批次可同时运行；同一账号同时只会出现在一个进行中的批次（提交时校验）。
 
         item_interval_seconds>0 时，每条发布完成后都等待该秒数（按条生效）。
         batch_size>0 时每发完 N 条额外休息 rest_seconds 秒。
-        注意：rest_seconds 只在“发满一批”时触发，商品数不足一批时不会生效，
-        需要逐条控制节奏请用 item_interval_seconds。
 
         account_material_map（素材组模式）：{account_id: [material_dict, ...]}——
         每个账号只发布映射到的素材（每账号一个不同变体）。不传则保持旧的
@@ -251,34 +273,86 @@ class PublishExecutorService:
         """
         if not batch_id:
             batch_id = str(uuid.uuid4())
-        log_svc = PublishLogService(self.session)
-        address_svc = PublishAddressService(self.session)
-
         amap = account_material_map or {}
         if amap:
             total = sum(len(amap.get(a, [])) for a in account_ids)
         else:
             total = len(account_ids) * len(materials)
-        success_count = 0
-        failed_count = 0
-        card_bound_count = 0
-        log_ids: List[int] = []
-
-        logger.info(f"批量发布开始: batch_id={batch_id}, 账号数={len(account_ids)}, 商品数={len(materials)}")
+        logger.info(f"批量发布开始: batch_id={batch_id}, 账号数={len(account_ids)}, 商品数={total}")
 
         account_map = await self._get_account_map(account_ids, user_id)
+        sem = _get_publish_semaphore()
 
-        for account_id in account_ids:
-            account = account_map.get(account_id)
-            cookies_str = account.cookie if account and account.cookie else ""
-            if not cookies_str:
+        tasks = [
+            asyncio.create_task(self._publish_account_batch(
+                user_id=user_id,
+                batch_id=batch_id,
+                account_id=aid,
+                account=account_map.get(aid),
+                account_materials=(amap.get(aid, materials) if amap else materials),
+                batch_size=batch_size,
+                rest_seconds=rest_seconds,
+                item_interval_seconds=item_interval_seconds,
+                sem=sem,
+            ))
+            for aid in account_ids
+        ]
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+
+        success_count = failed_count = card_bound_count = 0
+        log_ids: List[int] = []
+        for aid, res in zip(account_ids, results):
+            if isinstance(res, BaseException):
+                logger.error(f"批量发布账号任务异常: batch_id={batch_id}, account={aid}: {res}")
+                failed_count += 1
+                continue
+            success_count += res["success"]
+            failed_count += res["failed"]
+            card_bound_count += res["card_bound"]
+            log_ids.extend(res["log_ids"])
+
+        logger.info(f"批量发布结束: batch_id={batch_id}, 成功={success_count}, 失败={failed_count}")
+
+        return {
+            "success": True,
+            "batch_id": batch_id,
+            "total": total,
+            "success_count": success_count,
+            "failed_count": failed_count,
+            "card_bound_count": card_bound_count,
+            "log_ids": log_ids,
+        }
+
+    async def _publish_account_batch(
+        self,
+        user_id: int,
+        batch_id: str,
+        account_id: str,
+        account,
+        account_materials: List[dict],
+        batch_size: int,
+        rest_seconds: int,
+        item_interval_seconds: int,
+        sem: asyncio.Semaphore,
+    ) -> Dict[str, Any]:
+        """单账号发布协程：独立DB会话 + 独立浏览器实例；账号内逐条串行。"""
+        from common.db.session import async_session_maker
+
+        success_count = failed_count = card_bound_count = 0
+        log_ids: List[int] = []
+
+        async with async_session_maker() as session:
+            log_svc = PublishLogService(session)
+            address_svc = PublishAddressService(session)
+
+            if not account or not (account.cookie or ""):
                 await PublishBatchStatusService.mark_account_sync_skipped(
                     batch_id=batch_id,
                     account_id=account_id,
                     message="账号不存在或无权使用，未触发自动获取商品",
                 )
                 logger.warning(f"账号 {account_id} 不存在或无权使用，跳过")
-                for material in materials:
+                for material in account_materials:
                     log = await log_svc.create_log(
                         user_id=user_id,
                         account_id=account_id,
@@ -291,28 +365,41 @@ class PublishExecutorService:
                         error_message="账号不存在或无权使用",
                     )
                     log_ids.append(log.id)
-                failed_count += len(materials)
-                continue
+                    failed_count += 1
+                return {"success": 0, "failed": failed_count, "card_bound": 0, "log_ids": log_ids}
 
+            cookies_str = account.cookie or ""
             account_success_count = 0
             queue_state = await address_svc.build_queue_state(account_id)
-            publisher = create_xianyu_publisher(static_root=STATIC_ROOT)
-            # 组模式：该账号只发映射到的素材；否则发全部
-            account_materials = amap.get(account_id, materials) if amap else materials
-            if amap and not account_materials:
-                logger.warning(f"账号 {account_id} 在组模式下没有分配到素材，跳过")
-                continue
-            chunk_size = batch_size if batch_size and batch_size > 0 else len(account_materials)
-            rest_after = {
-                i for i in range(len(account_materials))
-                if (i + 1) % chunk_size == 0 and (i + 1) < len(account_materials)
-            }
-            try:
-                for idx, material in enumerate(account_materials):
-                    try:
-                        resolved_address = await address_svc.resolve_publish_address(account_id, material, queue_state)
-                    except ValueError as address_error:
-                        failed_count += 1
+
+            async with sem:
+                publisher = create_xianyu_publisher(static_root=STATIC_ROOT)
+                try:
+                    chunk_size = batch_size if batch_size and batch_size > 0 else len(account_materials)
+                    rest_after = {
+                        i for i in range(len(account_materials))
+                        if (i + 1) % chunk_size == 0 and (i + 1) < len(account_materials)
+                    }
+                    for idx, material in enumerate(account_materials):
+                        try:
+                            resolved_address = await address_svc.resolve_publish_address(account_id, material, queue_state)
+                        except ValueError as address_error:
+                            failed_count += 1
+                            log = await log_svc.create_log(
+                                user_id=user_id,
+                                account_id=account_id,
+                                title=material.get("title", ""),
+                                description=material.get("description", ""),
+                                price=str(material.get("price", "")),
+                                material_id=material.get("id"),
+                                batch_id=batch_id,
+                                status="failed",
+                                error_message=str(address_error),
+                            )
+                            log_ids.append(log.id)
+                            continue
+
+                        publish_material = resolved_address.apply_to_item_data(material)
                         log = await log_svc.create_log(
                             user_id=user_id,
                             account_id=account_id,
@@ -321,137 +408,124 @@ class PublishExecutorService:
                             price=str(material.get("price", "")),
                             material_id=material.get("id"),
                             batch_id=batch_id,
-                            status="failed",
-                            error_message=str(address_error),
+                            status="publishing",
+                            **resolved_address.to_log_fields(),
                         )
                         log_ids.append(log.id)
-                        continue
 
-                    publish_material = resolved_address.apply_to_item_data(material)
-                    log = await log_svc.create_log(
-                        user_id=user_id,
-                        account_id=account_id,
-                        title=material.get("title", ""),
-                        description=material.get("description", ""),
-                        price=str(material.get("price", "")),
-                        material_id=material.get("id"),
-                        batch_id=batch_id,
-                        status="publishing",
-                        **resolved_address.to_log_fields(),
-                    )
-                    log_ids.append(log.id)
+                        try:
+                            reuse = idx > 0
 
-                    try:
-                        reuse = idx > 0
-                        async def _on_stage(stage: str, _log_id=log.id):
-                            from sqlalchemy import update as _sa_update, func as _sa_func
+                            async def _on_stage(stage: str, _log_id=log.id):
+                                from sqlalchemy import update as _sa_update, func as _sa_func
 
-                            await self.session.execute(
-                                _sa_update(PublishLog)
-                                .where(PublishLog.id == _log_id)
-                                .values(stage=stage, stage_at=_sa_func.now())
-                            )
-                            await self.session.commit()
-
-                        result = await publisher.publish_item(
-                            item_data=publish_material,
-                            cookie_data={"cookie": cookies_str},
-                            reuse_browser=reuse,
-                            should_close=False,
-                            on_stage=_on_stage,
-                        )
-
-                        if result.get("success"):
-                            success_count += 1
-                            account_success_count += 1
-                            await log_svc.update_log(
-                                log_id=log.id,
-                                status="success",
-                                item_url=result.get("item_url"),
-                                item_id=result.get("item_id"),
-                            )
-                            bind_info = await _bind_material_card_after_publish(
-                                user_id=user_id,
-                                material_id=material.get("id"),
-                                item_id=result.get("item_id"),
-                            )
-                            card_bound_count += int(bind_info.get("card_bound") or 0)
-                            if bind_info.get("card_bind_message"):
-                                logger.info(
-                                    f"批量发布自动绑卡券 account={account_id} "
-                                    f"material={material.get('id')} item={result.get('item_id')}: "
-                                    f"{bind_info['card_bind_message']}"
+                                await session.execute(
+                                    _sa_update(PublishLog)
+                                    .where(PublishLog.id == _log_id)
+                                    .values(stage=stage, stage_at=_sa_func.now())
                                 )
-                            # 网页版发布页没有库存入口，鱼小铺账号在发布成功后用卖家接口补库存
-                            try:
-                                stock_info = await apply_stock_after_publish(
-                                    account_id=account_id,
-                                    cookie=cookies_str,
+                                await session.commit()
+
+                            result = await publisher.publish_item(
+                                item_data=publish_material,
+                                cookie_data={"cookie": cookies_str},
+                                reuse_browser=reuse,
+                                should_close=False,
+                                on_stage=_on_stage,
+                            )
+
+                            if result.get("success"):
+                                success_count += 1
+                                account_success_count += 1
+                                await log_svc.update_log(
+                                    log_id=log.id,
+                                    status="success",
+                                    item_url=result.get("item_url"),
                                     item_id=result.get("item_id"),
-                                    stock=material.get("stock"),
-                                    price=material.get("price"),
-                                    owner_id=user_id,
                                 )
-                                if stock_info.get("stock_message"):
-                                    logger.info(
-                                        f"批量发布补设库存 account={account_id} "
-                                        f"item={result.get('item_id')}: {stock_info['stock_message']}"
-                                    )
-                            except Exception as stock_exc:  # noqa: BLE001
-                                logger.warning(f"批量发布补设库存异常，不影响发布结果: {stock_exc}")
-                            # 单条发布成功即刻同步首页商品：单条间隔很长时保证商品管理即时可见，
-                            # 整批结束后的账号级全量同步仍保留作为兜底
-                            try:
-                                _quick = await ItemService(self.session).fetch_all_items_from_account(
-                                    account, page_size=20, max_pages=1, mark_off_shelf=False,
+                                bind_info = await _bind_material_card_after_publish(
+                                    user_id=user_id,
+                                    material_id=material.get("id"),
+                                    item_id=result.get("item_id"),
                                 )
-                                if _quick.get("success"):
+                                card_bound_count += int(bind_info.get("card_bound") or 0)
+                                if bind_info.get("card_bind_message"):
                                     logger.info(
-                                        f"批量发布单条后同步 account={account_id} item={result.get('item_id')}: "
-                                        f"共{_quick.get('total_count')}件 入库{_quick.get('saved_count')}件"
+                                        f"批量发布自动绑卡券 account={account_id} "
+                                        f"material={material.get('id')} item={result.get('item_id')}: "
+                                        f"{bind_info['card_bind_message']}"
                                     )
-                            except Exception as quick_sync_exc:  # noqa: BLE001
-                                logger.warning(f"批量发布单条后同步异常，不影响发布结果: {quick_sync_exc}")
-                        else:
-                            failed_count += 1
-                            await log_svc.update_log(
-                                log_id=log.id,
-                                status="failed",
-                                error_message=result.get("message"),
-                            )
+                                # 网页版发布页没有库存入口，鱼小铺账号在发布成功后用卖家接口补库存
+                                try:
+                                    stock_info = await apply_stock_after_publish(
+                                        account_id=account_id,
+                                        cookie=cookies_str,
+                                        item_id=result.get("item_id"),
+                                        stock=material.get("stock"),
+                                        price=material.get("price"),
+                                        owner_id=user_id,
+                                    )
+                                    if stock_info.get("stock_message"):
+                                        logger.info(
+                                            f"批量发布补设库存 account={account_id} "
+                                            f"item={result.get('item_id')}: {stock_info['stock_message']}"
+                                        )
+                                except Exception as stock_exc:  # noqa: BLE001
+                                    logger.warning(f"批量发布补设库存异常，不影响发布结果: {stock_exc}")
+                                # 单条发布成功即刻同步首页商品：单条间隔很长时保证商品管理即时可见，
+                                # 整批结束后的账号级全量同步仍保留作为兜底
+                                try:
+                                    _quick = await ItemService(session).fetch_all_items_from_account(
+                                        account, page_size=20, max_pages=1, mark_off_shelf=False,
+                                    )
+                                    if _quick.get("success"):
+                                        logger.info(
+                                            f"批量发布单条后同步 account={account_id} item={result.get('item_id')}: "
+                                            f"共{_quick.get('total_count')}件 入库{_quick.get('saved_count')}件"
+                                        )
+                                except Exception as quick_sync_exc:  # noqa: BLE001
+                                    logger.warning(f"批量发布单条后同步异常，不影响发布结果: {quick_sync_exc}")
+                            else:
+                                failed_count += 1
+                                await log_svc.update_log(
+                                    log_id=log.id,
+                                    status="failed",
+                                    error_message=result.get("message"),
+                                )
 
-                        if idx < len(materials) - 1:
-                            per_item_wait = max(3, int(item_interval_seconds or 0))
-                            if per_item_wait > 3:
+                            # 注意按「本账号的素材数」判断是否等待（旧代码误用全量 materials 长度）
+                            if idx < len(account_materials) - 1:
+                                per_item_wait = max(3, int(item_interval_seconds or 0))
+                                if per_item_wait > 3:
+                                    logger.info(
+                                        f"批量发布: account={account_id} 单条间隔等待 {per_item_wait}s "
+                                        f"（已发 {idx + 1}/{len(account_materials)}）"
+                                    )
+                                try:
+                                    from app.services.publish_batch_status_service import PublishBatchStatusService as _SVC
+                                    if per_item_wait >= 5:
+                                        await _SVC.mark_wait(batch_id, per_item_wait, "item")
+                                except Exception:
+                                    pass
+                                await asyncio.sleep(per_item_wait)
+                            if idx in rest_after and rest_seconds > 0:
+                                try:
+                                    from app.services.publish_batch_status_service import PublishBatchStatusService as _SVC
+                                    await _SVC.mark_wait(batch_id, rest_seconds, "rest")
+                                except Exception:
+                                    pass
                                 logger.info(
-                                    f"批量发布: 单条间隔等待 {per_item_wait}s "
-                                    f"（已发 {idx + 1}/{len(materials)}）"
+                                    f"批量发布: account={account_id} 已发 {idx + 1}/{len(account_materials)} 条，批间冷却 {rest_seconds}s"
                                 )
-                            try:
-                                from app.services.publish_batch_status_service import PublishBatchStatusService as _SVC
-                                if per_item_wait >= 5:
-                                    await _SVC.mark_wait(batch_id, per_item_wait, "item")
-                            except Exception:
-                                pass
-                            await asyncio.sleep(per_item_wait)
-                        if idx in rest_after and rest_seconds > 0:
-                            try:
-                                from app.services.publish_batch_status_service import PublishBatchStatusService as _SVC
-                                await _SVC.mark_wait(batch_id, rest_seconds, "rest")
-                            except Exception:
-                                pass
-                            logger.info(
-                                f"批量发布: 已发 {idx + 1}/{len(materials)} 条，批间冷却 {rest_seconds}s"
-                            )
-                            await asyncio.sleep(rest_seconds)
+                                await asyncio.sleep(rest_seconds)
 
-                    except Exception as exc:
-                        failed_count += 1
-                        logger.error(f"批量发布单品异常: account={account_id}, title={material.get('title')}: {exc}")
-                        await log_svc.update_log(log_id=log.id, status="failed", error_message=str(exc))
+                        except Exception as exc:
+                            failed_count += 1
+                            logger.error(f"批量发布单品异常: account={account_id}, title={material.get('title')}: {exc}")
+                            await log_svc.update_log(log_id=log.id, status="failed", error_message=str(exc))
 
-            finally:
-                await publisher.close()
+                finally:
+                    await publisher.close()
 
             if account_success_count > 0 and account is not None:
                 try:
@@ -459,7 +533,7 @@ class PublishExecutorService:
                         batch_id=batch_id,
                         account_id=account_id,
                     )
-                    sync_info = await self._sync_account_items_after_publish(account_id=account_id, account=account)
+                    sync_info = await self._sync_account_items_after_publish(account_id=account_id, account=account, session=session)
                     await PublishBatchStatusService.mark_account_sync_result(
                         batch_id=batch_id,
                         account_id=account_id,
@@ -482,17 +556,9 @@ class PublishExecutorService:
                     message="该账号没有发布成功的商品，未触发自动获取商品",
                 )
 
-        logger.info(f"批量发布结束: batch_id={batch_id}, 成功={success_count}, 失败={failed_count}")
+            return {"success": success_count, "failed": failed_count, "card_bound": card_bound_count, "log_ids": log_ids}
 
-        return {
-            "success": True,
-            "batch_id": batch_id,
-            "total": total,
-            "success_count": success_count,
-            "failed_count": failed_count,
-            "card_bound_count": card_bound_count,
-            "log_ids": log_ids,
-        }
+
 
 
 def _log_to_dict(log: PublishLog) -> dict:
