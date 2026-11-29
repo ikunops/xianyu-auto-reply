@@ -437,7 +437,7 @@ def _build_complex_slots(template: str, name: str, text: str, num: str, unit: st
             "bignum": num, "unit": " " + (unit or "套"), "tail": "一次拿全",
             "sub1": f"共 <b>{num}{unit}</b> 完整内容 · 高清 · 可回放",
             "sub2": "拍下自动秒发，夸克转存即可长期观看",
-            "panel_title": name[:20], "panel_meta": f"{num} 项 · 全套直发",
+            "panel_title": name[:20], "panel_meta": (f"{num} 项 · 全套直发" if num.isdigit() else "全套直发 · 拍下全给"),
             "A_FOOT": "夸克网盘 · 复制即存<br>全年可看 · 不限期",
         }, {"stats": stats_list, "arows": arows}
 
@@ -451,7 +451,7 @@ def _build_complex_slots(template: str, name: str, text: str, num: str, unit: st
             "h1": f'{main[:8]}<span class="hl">全套</span>资料包<br>课程+资料 一次到位',
             "sub": f'共 <b>{num}{unit}</b>｜夸克转存<b>全年有效</b>｜拍下自动秒发',
             "cnt_n": num, "cnt_t": (unit or "套") + "资料",
-            "crumb": name[:14], "meta": f"{num} 项 · 全套",
+            "crumb": name[:14], "meta": (f"{num} 项 · 全套" if num.isdigit() else "全套 · 一次到位"),
             "more": f"… 拍下全部可见",
         }, {"brows": brows}
 
@@ -479,7 +479,7 @@ def _build_complex_slots(template: str, name: str, text: str, num: str, unit: st
         rows = filled_rows(8)
         drows = [{"name": nm, "cat": "全套"} for nm in rows]
         return {
-            "date": f"精选课程 · NO.{num} 整理笔记",
+            "date": (f"精选课程 · NO.{num} 整理笔记" if num.isdigit() else "精选课程 · 全套整理笔记"),
             "h1": f'{main[:6]} <span class="hl">全套整理好了</span><br>就差你<span class="hl2">上手</span>了',
             "sub": f'共 <b>{num}{unit}</b> · 高清完整 · 夸克转存<br>拍下自动发链接，转存到自己盘就能用',
             "sticky_big": "长期有效", "sticky_body": "转存到自己盘<br>就不会丢",
@@ -500,8 +500,11 @@ def _build_complex_slots(template: str, name: str, text: str, num: str, unit: st
             "meta_l": 'COURSE <span class="dot">●</span> FULL PACK', "meta_r": "精选资料 · 实战篇",
             "bignum": num, "tag": f"{name[:16]}",
             "h1a": h1a, "h1b": h1b,
-            "sub": f'共 <b>{num}{unit}</b> · 高清完整 · 夸克转存<br>全套 <b>{num}{unit}</b>，拍下即发链接，转存长期可用',
-            "band": f'其余内容 <i>已打包</i> · 拍下全部可见', "band_en": f"{num} ITEMS IN TOTAL",
+            "sub": (f'共 <b>{num}{unit}</b> · 高清完整 · 夸克转存<br>全套 <b>{num}{unit}</b>，拍下即发链接，转存长期可用'
+                    if num.isdigit() else
+                    f'共 <b>{num}{unit}</b> · 高清完整 · 夸克转存<br>全套打包，拍下即发链接，转存长期可用'),
+            "band": f'其余内容 <i>已打包</i> · 拍下全部可见',
+            "band_en": (f"{num} ITEMS IN TOTAL" if num.isdigit() else "ALL ITEMS IN TOTAL"),
             "note": "夸克网盘转存 · 全年有效<br>虚拟资料 · 售出不退",
         }, {"erows": erows}
 
