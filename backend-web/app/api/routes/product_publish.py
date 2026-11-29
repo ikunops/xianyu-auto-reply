@@ -492,7 +492,7 @@ def _build_complex_slots(template: str, name: str, text: str, num: str, unit: st
     if template == "e":
         rows = filled_rows(8)
         pairs = [("题海千里", "一步到位"), ("资源在手", "心里不慌"), ("一次学好", "全程不愁")]
-        h1a, h1b = pairs[int(num) % len(pairs)] if num else pairs[0]
+        h1a, h1b = pairs[int(num) % len(pairs)] if num.isdigit() else pairs[0]
         erows = []
         for i, nm in enumerate(rows):
             erows.append({"no": f"{i + 1:02d}", "name": nm, "cat": "高清"})
