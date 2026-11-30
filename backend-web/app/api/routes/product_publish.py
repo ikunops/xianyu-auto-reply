@@ -397,6 +397,107 @@ def _klabel_of(name: str) -> tuple[str, str]:
     return "v", "视频"
 
 
+_URL_RE = re.compile(r"https?://\S+")
+_PRICE_NOISE = re.compile(r"(提取码|密码|pwd)[:：]?\s*\w+", re.IGNORECASE)
+
+
+def _build_material_description(card_name: str, raw_text: str, slots: dict, loops_hint: str = "") -> str:
+    """从卡券发货原文提取课程信息，生成买家视角的商品介绍（绝不含链接）。
+
+    卡券正文是"发给买家的发货内容"（网盘链接 + 转存说明），不能直接当商品描述——
+    否则商品页等于白送资料。这里只取有信息量的事实（节数/容量/课程名/内容要点），
+    拼成描述；链接、提取码、转存话术全部剔除。
+    """
+    text = raw_text or ""
+    # 去链接、提取码
+    text = _URL_RE.sub("", text)
+    text = _PRICE_NOISE.sub("", text)
+
+    title = re.sub(r"^自动发货[-—]?", "", (card_name or "")).strip()
+
+    # 节数/容量等事实
+    specs: list[str] = []
+    for pat, label in (
+        (r"(\d{1,4})\s*节", "节视频"),
+        (r"(\d{1,4})\s*个?项目", "个实战项目"),
+        (r"(\d{1,4})\s*个?文件", "个文件"),
+        (r"约?\s*([\d.]+\s*(?:GB|G|MB))", "（约 {v}）"),
+    ):
+        m = re.search(pat, text)
+        if m:
+            v = m.group(1)
+            specs.append(label.format(v=v) if "{v}" in label else (v + label))
+
+    # 内容要点：取正文里较长的中文描述行（去掉转存话术/标题重复）
+    skip_kw = ("请用", "转存", "链接", "网盘", "APP或浏览器", "联系我", "建议都", "任一链接", "一致")
+    points: list[str] = []
+    for line in text.split("\n"):
+        ln = re.sub(r"^[-—\s]+|[-—\s]+$", "", line).strip()
+        if len(ln) < 8 or len(ln) > 120:
+            continue
+        if any(k in ln for k in skip_kw):
+            continue
+        if title and (ln in title or title in ln):
+            continue
+        if not re.search(r"[\u4e00-\u9fa5]", ln):
+            continue
+        points.append(ln)
+    # 去重保序
+    seen = set()
+    uniq = []
+    for p in points:
+        if p not in seen:
+            seen.add(p)
+            uniq.append(p)
+    points = uniq[:6]
+
+    num = slots.get("NUM") or ""
+    unit = slots.get("UNIT") or "套"
+
+    lines: list[str] = [title]
+    if specs:
+        lines.append("【课程规格】" + " / ".join(specs))
+    if points:
+        lines.append("【课程内容】")
+        lines.extend("· " + p for p in points[:6])
+    else:
+        # 兜底：卡券正文只有链接时，按卡名关键词给贴题卖点（不编造具体数字）
+        t = title
+        if re.search(r"K8s|Kubernetes|容器|CI/CD|DevOps", t, re.I):
+            lines.append("【课程内容】")
+            lines.append("· 容器编排与集群部署全套实操")
+            lines.append("· 持续集成/交付流水线落地")
+            lines.append("· 生产环境故障排查思路与案例")
+        elif re.search(r"达梦|金仓|openGauss|OceanBase|TDSQL|TiDB|GBase|GaussDB|国产数据库|信创", t, re.I):
+            lines.append("【课程内容】")
+            lines.append("· 国产数据库体系架构与安装配置")
+            lines.append("· 集群部署、备份恢复与日常运维")
+            lines.append("· 主备/读写分离等生产实战场景")
+        elif re.search(r"SQL|数据库|DBA|MySQL|Oracle|Redis", t, re.I):
+            lines.append("【课程内容】")
+            lines.append("· 数据库核心原理与实操演练")
+            lines.append("· 性能优化与高可用方案")
+            lines.append("· 典型业务场景案例讲解")
+        elif re.search(r"AI|大模型|LLM|算法|机器学习|智能运维|SRE|运维", t, re.I):
+            lines.append("【课程内容】")
+            lines.append("· 核心原理到实战落地完整路径")
+            lines.append("· 真实业务场景案例与工具链")
+            lines.append("· 配套课件与可复用模板")
+        elif re.search(r"公考|行测|申论|面试|事业单位|教师|考研|高中|初中|小学", t):
+            lines.append("【课程内容】")
+            lines.append("· 考点精讲与专项突破")
+            lines.append("· 真题解析与答题技巧")
+            lines.append("· 配套讲义笔记，可直接打印使用")
+        else:
+            lines.append("【课程内容】")
+            lines.append("· 体系化讲解，从基础到实战逐步深入")
+            lines.append("· 配套课件与练习素材，学完即用")
+            lines.append("· 内容完整，适合自学与技能提升")
+    lines.append("【交付方式】拍下后自动发送转存链接，复制到浏览器或网盘APP转存即可观看，长期有效")
+    lines.append("【说明】虚拟资料，售出不退；内容以实际转存为准")
+    return "\n".join(lines)[:1500]
+
+
 def _build_complex_slots(template: str, name: str, text: str, num: str, unit: str, pills: list[str]) -> dict:
     """A-E 模板槽位构造：全部字段保证有值，资源行不足用通用行补齐"""
     main = name
@@ -624,7 +725,8 @@ async def generate_group_variants(
             base_title = re.sub(r"^自动发货[-—]?", "", card.name or "").strip()
             title = (base_title + (" " + suffix if suffix else "")).strip()[:200]
             price = float(v.get("price") or 0) or 9.9
-            description = card.text_content or ""
+            # 商品描述用「介绍文案」，不能用卡券发货原文（否则商品页白送网盘链接）
+            description = _build_material_description(card.name or "", card.text_content or "", slots)
 
             material = await svc.create(current_user.id, {
                 "title": title,
