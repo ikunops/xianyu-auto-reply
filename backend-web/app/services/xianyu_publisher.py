@@ -2160,18 +2160,28 @@ class XianyuPublisher:
 
             elif '发布失败' in page_text or '失败' in page_text or '错误' in page_text:
                 result["success"] = False
-                result["message"] = '商品发布失败，页面显示错误提示'
+                _hit = next((w for w in ('发布失败', '失败', '错误') if w in page_text), '失败')
+                result["message"] = f'商品发布失败，页面显示错误提示（命中「{_hit}」）'
                 result["failure_reason"] = 'error_message_detected'
-                logger.error("❌ 商品发布失败，页面显示错误提示")
+                logger.error(f"❌ 商品发布失败，页面显示错误提示（命中「{_hit}」）")
 
             elif '发闲置' in current_url or 'publish' in current_url:
                 result["success"] = False
                 result["message"] = '可能发布失败（页面未跳转，仍停留在发布页）'
                 result["failure_reason"] = 'page_not_redirected'
-                if '网页版暂不支持发布此分类' in (page_text or ''):
+                # 扫码认证拦截（2026-11-30 新增）：闲鱼要求该账号手机扫码完成认证才可发布。
+                # 这是账号级状态，重试无用，必须人工扫码；单独分类避免被当成普通失败重试。
+                if '完成认证才可继续发布' in (page_text or '') or '请使用手机扫码进行认证' in (page_text or ''):
+                    result["failure_reason"] = 'account_verify_required'
+                    result["message"] = '发布被拦：该账号需手机扫码完成闲鱼认证后才可发布（请人工处理）'
+                    logger.error("❌ 发布被拦：账号需手机扫码认证（完成认证才可继续发布）")
+                elif '网页版暂不支持发布此分类' in (page_text or ''):
                     result["failure_reason"] = 'category_blocked_on_web'
                     result["message"] = '发布被拦：当前类目「网页版暂不支持发布此分类」'
                     logger.error("❌ 发布被拦：类目在网页版不可发布（网页版暂不支持发布此分类）")
+                if result.get("failure_reason") == 'account_verify_required':
+                    logger.warning("⚠️ 页面未跳转，仍停留在发布页（账号认证拦截，非内容/类目问题）")
+                    return
                 logger.warning("⚠️ 可能发布失败")
                 logger.warning("⚠️ 页面未跳转，仍停留在发布页")
                 logger.warning(f"⚠️ 当前URL: {current_url}")

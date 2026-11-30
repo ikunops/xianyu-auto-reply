@@ -380,7 +380,24 @@ class PublishExecutorService:
                         i for i in range(len(account_materials))
                         if (i + 1) % chunk_size == 0 and (i + 1) < len(account_materials)
                     }
+                    _verify_blocked = False
                     for idx, material in enumerate(account_materials):
+                        # 账号已被要求扫码认证：剩余素材不再尝试发布，直接记为同一原因
+                        if _verify_blocked:
+                            failed_count += 1
+                            log = await log_svc.create_log(
+                                user_id=user_id,
+                                account_id=account_id,
+                                title=material.get("title", ""),
+                                description=material.get("description", ""),
+                                price=str(material.get("price", "")),
+                                material_id=material.get("id"),
+                                batch_id=batch_id,
+                                status="failed",
+                                error_message="账号需手机扫码完成闲鱼认证，已跳过（待人工处理后重发）",
+                            )
+                            log_ids.append(log.id)
+                            continue
                         try:
                             resolved_address = await address_svc.resolve_publish_address(account_id, material, queue_state)
                         except ValueError as address_error:
@@ -487,6 +504,11 @@ class PublishExecutorService:
                                     logger.warning(f"批量发布单条后同步异常，不影响发布结果: {quick_sync_exc}")
                             else:
                                 failed_count += 1
+                                if result.get("failure_reason") == "account_verify_required":
+                                    _verify_blocked = True
+                                    logger.error(
+                                        f"账号 {account_id} 需手机扫码认证，本批次剩余素材将跳过"
+                                    )
                                 await log_svc.update_log(
                                     log_id=log.id,
                                     status="failed",
@@ -494,7 +516,7 @@ class PublishExecutorService:
                                 )
 
                             # 注意按「本账号的素材数」判断是否等待（旧代码误用全量 materials 长度）
-                            if idx < len(account_materials) - 1:
+                            if idx < len(account_materials) - 1 and not _verify_blocked:
                                 per_item_wait = max(3, int(item_interval_seconds or 0))
                                 if per_item_wait > 3:
                                     logger.info(
