@@ -687,6 +687,7 @@ async def generate_group_variants(
 
     created = []
     errors = []
+    _all_skipped = set()
     for card_id in req.card_ids:
         card = (await session.execute(
             _sel(Card).where(Card.id == int(card_id))
