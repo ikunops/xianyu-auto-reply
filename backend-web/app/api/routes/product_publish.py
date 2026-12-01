@@ -681,6 +681,7 @@ async def generate_group_variants(
     """基于卡券内容生成组变体：解析卡文案 → 模板渲染产图 → 建素材（图/标题/价格按变体区分）编组"""
     from sqlalchemy import select as _sel
     from common.models.card import Card
+    from common.models.product_material import ProductMaterial as Material
 
     svc = ProductMaterialService(session)
 
@@ -695,10 +696,23 @@ async def generate_group_variants(
             continue
 
         slots = _parse_card_slots(card.text_content, card.name)
+        # 组内同模板只保留一份：先把该组已有模板标签查出来，重复的跳过
+        # （此前重复生成会产生字节级完全相同的图片，素材库出现"好几张图一样"）
+        _grp_key = f"card{card_id}"
+        _exist_labels = {
+            (r or "").strip()
+            for r in (await session.execute(
+                _sel(Material.remark).where(Material.group_key == _grp_key)
+            )).scalars().all()
+        }
         for v in req.variants:
             template = str(v.get("template") or "f2").lower()
             if template not in _TPL_LABELS:
                 errors.append(f"卡#{card_id} 模板 {template} 不支持")
+                continue
+            _label = _TPL_LABELS.get(template, template)
+            if _label in _exist_labels:
+                _all_skipped.add(_label)
                 continue
             # 每变体可覆盖主标题（不同的关键词写法）
             vslots = dict(slots)
@@ -745,6 +759,9 @@ async def generate_group_variants(
                 "image": img_path,
                 "template": template,
             })
+
+    if _all_skipped:
+        errors.append("已存在模板已跳过: " + "、".join(sorted(_all_skipped)))
 
     msg_parts = []
     if created:
