@@ -687,7 +687,12 @@ def _first_pan_url(text: str):
 
 
 async def _capture_pan_shot(share_url: str, timeout_ms: int = 60000):
-    """打开网盘分享链接截真实目录图，返回 /static 路径；失败返回 None"""
+    """打开网盘分享链接，关掉登录弹窗、进入顶层目录，截出子目录/文件列表图。
+
+    夸克分享页每次都会弹「请使用夸克网盘APP扫码登录」的 ant-modal 遮罩，
+    直接截图会把列表盖住（历史脏图都是这样）。这里先 Escape/点 × 关掉弹窗，
+    再双击第一行目录进入，截到的才是买家真正想看的课程文件清单。
+    """
     import os
     from pathlib import Path as _P
 
@@ -714,11 +719,82 @@ async def _capture_pan_shot(share_url: str, timeout_ms: int = 60000):
             )
             page = await ctx.new_page()
             await page.goto(share_url, wait_until="domcontentloaded", timeout=timeout_ms)
-            await page.wait_for_timeout(6000)
+            await page.wait_for_timeout(7000)
+
             body = await page.evaluate("() => document.body.innerText || ''")
             if not re.search(r"(文件名|全部文件)", body or ""):
                 return None
-            await page.screenshot(path=str(out_path), full_page=False)
+
+            # 1) 关登录弹窗（ant-modal 遮罩）：Escape 优先，其次点 ×
+            for _ in range(3):
+                if not await page.evaluate("() => !!document.querySelector('.ant-modal-wrap')"):
+                    break
+                try:
+                    await page.keyboard.press("Escape")
+                    await page.wait_for_timeout(900)
+                except Exception:
+                    pass
+                if await page.evaluate("() => !!document.querySelector('.ant-modal-wrap')"):
+                    try:
+                        await page.click(".ant-modal-close", timeout=3000)
+                        await page.wait_for_timeout(800)
+                    except Exception:
+                        pass
+
+            # 2) 双击第一行目录，进入内部看课程文件（顶层只有一个总目录时效果最好）
+            try:
+                row = await page.evaluate("""() => {
+                    const out = [];
+                    document.querySelectorAll('tr,li,div').forEach(e => {
+                        const t = (e.innerText || '').trim();
+                        if (/\\d+项/.test(t) && t.length < 160) {
+                            const r = e.getBoundingClientRect();
+                            if (r.width > 300 && r.height > 25 && r.height < 140) {
+                                out.push({x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2)});
+                            }
+                        }
+                    });
+                    return out.length ? out[0] : null;
+                }""")
+                if row:
+                    await page.mouse.dblclick(row["x"], row["y"])
+                    await page.wait_for_timeout(4000)
+                    # 进入后仍有弹窗则再关一次
+                    if await page.evaluate("() => !!document.querySelector('.ant-modal-wrap')"):
+                        try:
+                            await page.keyboard.press("Escape")
+                            await page.wait_for_timeout(800)
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+
+            # 3) 滚到顶部，并按「实际内容高度」裁剪截图（避免下方大片空白）
+            try:
+                await page.evaluate("() => window.scrollTo(0, 0)")
+                await page.wait_for_timeout(500)
+            except Exception:
+                pass
+            clip = await page.evaluate("""() => {
+                // 找文件表格/列表容器，取其底部 + 页脚余量作为裁剪高度
+                let bottom = 0;
+                const sels = ['table', '[class*="table"]', '[class*="list"]', '[class*="file-list"]'];
+                sels.forEach(sel => {
+                    document.querySelectorAll(sel).forEach(e => {
+                        const r = e.getBoundingClientRect();
+                        if (r.width > 400 && r.height > 100) {
+                            const b = r.bottom + window.scrollY;
+                            if (b > bottom) bottom = b;
+                        }
+                    });
+                });
+                // 加页脚/底部操作栏余量
+                const h = Math.min(Math.max(bottom + 90, 640), 1440);
+                return {width: 1080, height: Math.round(h)};
+            }""")
+            await page.screenshot(path=str(out_path), clip={"x": 0, "y": 0,
+                                                             "width": clip["width"],
+                                                             "height": clip["height"]})
             return "/static/course-images/" + fname
     except Exception:
         return None
