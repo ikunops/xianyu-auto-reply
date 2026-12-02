@@ -350,7 +350,7 @@ def _parse_card_slots(card_text: str, card_name: str) -> dict:
         "PILL1": pills[0] if len(pills) > 0 else "全套资料",
         "PILL2": pills[1] if len(pills) > 1 else "高清完整",
         "PILL3": pills[2] if len(pills) > 2 else "持续更新",
-        "SUBLINK": "拍下自动秒发 · 夸克转存 · 全年可看",
+        "SUBLINK": _pan_phrase(_detect_pans(text), "sub_link"),
         "BURST_N": burst_n,
         "BURST_U": f"{unit}打包" if unit else "套打包",
         "EXTRA": "",
@@ -493,7 +493,7 @@ def _build_material_description(card_name: str, raw_text: str, slots: dict, loop
             lines.append("· 体系化讲解，从基础到实战逐步深入")
             lines.append("· 配套课件与练习素材，学完即用")
             lines.append("· 内容完整，适合自学与技能提升")
-    lines.append("【交付方式】拍下后自动发送转存链接，复制到浏览器或网盘APP转存即可观看，长期有效")
+    lines.append("【交付方式】拍下后自动发送" + _pan_label(_detect_pans(raw_text)) + "转存链接，复制到浏览器或网盘APP转存即可观看，长期有效")
     lines.append("【说明】虚拟资料，售出不退；内容以实际转存为准")
     return "\n".join(lines)[:1500]
 
@@ -537,9 +537,9 @@ def _build_complex_slots(template: str, name: str, text: str, num: str, unit: st
             "t_gold": main[:5], "t_white": "全套资料包",
             "bignum": num, "unit": " " + (unit or "套"), "tail": "一次拿全",
             "sub1": f"共 <b>{num}{unit}</b> 完整内容 · 高清 · 可回放",
-            "sub2": "拍下自动秒发，夸克转存即可长期观看",
+            "sub2": "拍下自动秒发，" + _pan_phrase(_detect_pans(text)) + "即可长期观看",
             "panel_title": name[:20], "panel_meta": (f"{num} 项 · 全套直发" if num.isdigit() else "全套直发 · 拍下全给"),
-            "A_FOOT": "夸克网盘 · 复制即存<br>全年可看 · 不限期",
+            "A_FOOT": _pan_phrase(_detect_pans(text), "foot"),
         }, {"stats": stats_list, "arows": arows}
 
     if template == "b":
@@ -550,7 +550,7 @@ def _build_complex_slots(template: str, name: str, text: str, num: str, unit: st
             brows.append({"k": k, "klabel": k.upper() if k != "dir" else "DIR", "name": nm, "sz": "高清全套"})
         return {
             "h1": f'{main[:8]}<span class="hl">全套</span>资料包<br>课程+资料 一次到位',
-            "sub": f'共 <b>{num}{unit}</b>｜夸克转存<b>全年有效</b>｜拍下自动秒发',
+            "sub": f'共 <b>{num}{unit}</b>｜{_pan_phrase(_detect_pans(text))}<b>全年有效</b>｜拍下自动秒发',
             "cnt_n": num, "cnt_t": (unit or "套") + "资料",
             "crumb": name[:14], "meta": (f"{num} 项 · 全套" if num.isdigit() else "全套 · 一次到位"),
             "more": f"… 拍下全部可见",
@@ -569,7 +569,7 @@ def _build_complex_slots(template: str, name: str, text: str, num: str, unit: st
         return {
             "badge": "2027 · 精选课程",
             "h1": f"{main[:6]}全套", "h1s": f"共 {num}{unit} 再也不慌",
-            "sub1": f'内容 <b>{num}{unit}</b> · 高清完整 · 夸克转存',
+            "sub1": f'内容 <b>{num}{unit}</b> · 高清完整 · {_pan_phrase(_detect_pans(text))}',
             "sub2": "拍下秒发，转存到自己网盘就能用",
             "card_t": f"📦 资料清单（{num}{unit}）", "card_m": "拍下全给",
             "tip": "虚拟资料 · 售出不退<br>链接长期有效 慢慢看",
@@ -582,7 +582,7 @@ def _build_complex_slots(template: str, name: str, text: str, num: str, unit: st
         return {
             "date": (f"精选课程 · NO.{num} 整理笔记" if num.isdigit() else "精选课程 · 全套整理笔记"),
             "h1": f'{main[:6]} <span class="hl">全套整理好了</span><br>就差你<span class="hl2">上手</span>了',
-            "sub": f'共 <b>{num}{unit}</b> · 高清完整 · 夸克转存<br>拍下自动发链接，转存到自己盘就能用',
+            "sub": f'共 <b>{num}{unit}</b> · 高清完整 · {_pan_phrase(_detect_pans(text))}<br>拍下自动发链接，转存到自己盘就能用',
             "sticky_big": "长期有效", "sticky_body": "转存到自己盘<br>就不会丢",
             "annot": "还有内容 拍下全给",
             "note_title": "资料清单", "note_en": "CHECK LIST",
@@ -601,12 +601,12 @@ def _build_complex_slots(template: str, name: str, text: str, num: str, unit: st
             "meta_l": 'COURSE <span class="dot">●</span> FULL PACK', "meta_r": "精选资料 · 实战篇",
             "bignum": num, "tag": f"{name[:16]}",
             "h1a": h1a, "h1b": h1b,
-            "sub": (f'共 <b>{num}{unit}</b> · 高清完整 · 夸克转存<br>全套 <b>{num}{unit}</b>，拍下即发链接，转存长期可用'
+            "sub": (f'共 <b>{num}{unit}</b> · 高清完整 · {_pan_phrase(_detect_pans(text))}<br>全套 <b>{num}{unit}</b>，拍下即发链接，转存长期可用'
                     if num.isdigit() else
-                    f'共 <b>{num}{unit}</b> · 高清完整 · 夸克转存<br>全套打包，拍下即发链接，转存长期可用'),
+                    f'共 <b>{num}{unit}</b> · 高清完整 · {_pan_phrase(_detect_pans(text))}<br>全套打包，拍下即发链接，转存长期可用'),
             "band": f'其余内容 <i>已打包</i> · 拍下全部可见',
             "band_en": (f"{num} ITEMS IN TOTAL" if num.isdigit() else "ALL ITEMS IN TOTAL"),
-            "note": "夸克网盘转存 · 全年有效<br>虚拟资料 · 售出不退",
+            "note": _pan_phrase(_detect_pans(text), "note"),
         }, {"erows": erows}
 
     return {}, {}
@@ -624,6 +624,110 @@ def _expand_loops(html: str, loops: dict) -> str:
             out.append(seg)
         return "".join(out)
     return re.sub(r"<!--LOOP:(\w+)-->(.*?)<!--/LOOP-->", repl, html, flags=re.S)
+
+
+def _detect_pans(text: str) -> list:
+    """识别文本里实际有哪几个网盘"""
+    t = text or ""
+    pans = []
+    if "pan.quark.cn" in t or "夸克" in t:
+        pans.append("quark")
+    if "pan.baidu.com" in t or "百度网盘" in t:
+        pans.append("baidu")
+    if "aliyundrive" in t or "alipan.com" in t or "阿里云盘" in t:
+        pans.append("ali")
+    if "115.com" in t or "115网盘" in t:
+        pans.append("115")
+    if "cloud.189.cn" in t or "天翼云" in t:
+        pans.append("189")
+    return pans
+
+
+def _pan_label(pans: list) -> str:
+    """短名：夸克 / 百度 / 夸克+百度 …"""
+    names = {"quark": "夸克", "baidu": "百度", "ali": "阿里", "115": "115", "189": "天翼云"}
+    if not pans:
+        return "网盘"
+    return "+".join(names.get(p, p) for p in pans)
+
+
+def _pan_phrase(pans: list, kind: str = "transfer") -> str:
+    """按实际网盘生成措辞；单盘资源绝不出现其他盘的名字"""
+    label = _pan_label(pans)
+    multi = len(pans) > 1
+    if kind == "instant":
+        return label + "秒发"
+    if kind == "foot":
+        return label + "网盘 · 复制即存<br>全年可看 · 不限期"
+    if kind == "sub_link":
+        return "拍下自动秒发 · " + label + "转存 · 全年可看"
+    if kind == "note":
+        return label + "网盘转存 · 全年有效<br>虚拟资料 · 售出不退"
+    if kind == "tagline":
+        return label + "转存" + ("<span>双盘任选 更稳</span>" if multi else "<span>秒到自己的盘</span>")
+    return label + "转存"
+
+
+def _first_pan_url(text: str):
+    """从卡券正文取第一个可截图的网盘链接（优先夸克，百度多需登录）"""
+    t = text or ""
+    m = re.search(r"https?://pan\.quark\.cn/s/[A-Za-z0-9]+", t)
+    if m:
+        return m.group(0)
+    m = re.search(r"https?://pan\.baidu\.com/s/[A-Za-z0-9_\-]+", t)
+    if m:
+        return m.group(0)
+    m = re.search(r"https?://(?:www\.)?(?:aliyundrive|alipan)\.com/s/[A-Za-z0-9]+", t)
+    if m:
+        return m.group(0)
+    m = re.search(r"https?://cloud\.189\.cn/t/[A-Za-z0-9]+", t)
+    if m:
+        return m.group(0)
+    return ""
+
+
+async def _capture_pan_shot(share_url: str, timeout_ms: int = 60000):
+    """打开网盘分享链接截真实目录图，返回 /static 路径；失败返回 None"""
+    import os
+    from pathlib import Path as _P
+
+    if not share_url:
+        return None
+    os.makedirs(_IMG_DIR, exist_ok=True)
+    fname = "pan_%d.png" % int(time.time() * 1000)
+    out_path = _P(_IMG_DIR) / fname
+    from playwright.async_api import async_playwright
+    browser = None
+    try:
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(
+                channel="chromium",
+                args=["--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage",
+                      "--force-device-scale-factor=2"],
+            )
+            ctx = await browser.new_context(
+                viewport={"width": 1080, "height": 1440},
+                device_scale_factor=2,
+                locale="zh-CN",
+                user_agent=("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                            "(KHTML, like Gecko) Chrome/120.0 Safari/537.36"),
+            )
+            page = await ctx.new_page()
+            await page.goto(share_url, wait_until="domcontentloaded", timeout=timeout_ms)
+            await page.wait_for_timeout(6000)
+            body = await page.evaluate("() => document.body.innerText || ''")
+            if not re.search(r"(文件名|全部文件)", body or ""):
+                return None
+            await page.screenshot(path=str(out_path), full_page=False)
+            return "/static/course-images/" + fname
+    except Exception:
+        return None
+    finally:
+        try:
+            if browser:
+                await browser.close()
+        except Exception:
+            pass
 
 
 async def _render_template_png(template: str, slots: dict, loops: dict = None) -> str:
@@ -688,6 +792,8 @@ async def generate_group_variants(
     created = []
     errors = []
     _all_skipped = set()
+    # 同一卡券的变体共用一张网盘详情图（按卡券懒加载缓存）
+    _pan_shot_cache: Dict[int, Any] = {}
     for card_id in req.card_ids:
         card = (await session.execute(
             _sel(Card).where(Card.id == int(card_id))
@@ -736,6 +842,14 @@ async def generate_group_variants(
                 errors.append(f"卡#{card_id}×{_TPL_LABELS.get(template, template)} 渲染失败: {e}")
                 continue
 
+            # 网盘详情图：同卡券只截一次（截图失败不影响主图发布）
+            if card_id not in _pan_shot_cache:
+                _pan_url = _first_pan_url(card.text_content or "")
+                _pan_shot_cache[card_id] = (
+                    await _capture_pan_shot(_pan_url) if _pan_url else None
+                )
+            _pan_shot = _pan_shot_cache.get(card_id)
+
             suffix = (v.get("title_suffix") or "").strip()
             base_title = re.sub(r"^自动发货[-—]?", "", card.name or "").strip()
             title = (base_title + (" " + suffix if suffix else "")).strip()[:200]
@@ -747,7 +861,7 @@ async def generate_group_variants(
                 "title": title,
                 "description": description,
                 "price": price,
-                "images": [img_path],
+                "images": ([img_path] + ([_pan_shot] if _pan_shot else [])),
                 "delivery_method": "pickup",
                 "remark": v.get("remark") or _TPL_LABELS.get(template, template),
                 "group_key": f"card{card_id}",
