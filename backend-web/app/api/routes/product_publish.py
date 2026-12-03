@@ -585,8 +585,8 @@ def _build_complex_slots(template: str, name: str, text: str, num: str, unit: st
         drows = [{"name": nm, "cat": "全套"} for nm in rows]
         return {
             "date": (f"精选课程 · NO.{num} 整理笔记" if num.isdigit() else "精选课程 · 全套整理笔记"),
-            "h1": (lambda _c: f'{main[:6]} <span class="hl">{_c[0]}</span><br>就差你<span class="hl2">{_c[1]}</span>了')(
-                _pick_copy(name, text, "d_h1") or ("内容整理好了", "用上")),
+            "h1": (lambda _c: f'{main[:6]} <span class="hl">{_c[0]}</span><br><span class="hl2">{_c[1]}</span>')(
+                _pick_copy(name, text, "d_h1") or ("内容全整理", "拿来就能用")),
             "sub": f'共 <b>{num}{unit}</b> · 高清完整 · {_pan_phrase(_detect_pans(text))}<br>拍下自动发链接，转存到自己盘就能用',
             "sticky_big": _pick_copy(name, text, "d_sticky") or "把内容用上",
             "sticky_body": "转存到自己盘<br>就不会丢",
@@ -656,12 +656,12 @@ _COPY = {
         "career":  [("技能在手", "游刃有余"), ("方法到位", "效率翻倍"), ("学会即用", "立竿见影")],
         "general": [("内容齐全", "随时可用"), ("一次到手", "省心省力"), ("成套整理", "拿来就用")],
     },
-    # D 模板：主标题两段（hl / hl2）
+    # D 模板：主标题两段（hl / hl2），均为并列短语，不带「就差你…了」句式
     "d_h1": {
-        "exam":    ("全套整理好了", "上手"),
-        "tech":    ("体系梳理好了", "吃透"),
-        "career":  ("要点整理好了", "用上"),
-        "general": ("内容整理好了", "用上"),
+        "exam":    ("考点全整理", "刷完就上岸"),
+        "tech":    ("体系梳理好", "原理吃透"),
+        "career":  ("要点全整理", "拿来就能用"),
+        "general": ("内容全整理", "拿来就能用"),
     },
     # D 模板：侧边标签
     "d_sticky": {
