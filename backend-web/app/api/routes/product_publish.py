@@ -330,7 +330,7 @@ def _parse_card_slots(card_text: str, card_name: str) -> dict:
         pills.append(f"{pm.group(2)}题")
     pills = list(dict.fromkeys(pills))
     while len(pills) < 3:
-        pills.append(["全套资料", "高清完整", "持续更新"][len(pills) % 3])
+        pills.append(["全套资料", "高清完整", "长期有效"][len(pills) % 3])
 
     burst_n = num
     zh_m = re.search(r"([\u4e00-\u9fa5]{2,})", name)
@@ -349,7 +349,7 @@ def _parse_card_slots(card_text: str, card_name: str) -> dict:
         "PILLS": pills,
         "PILL1": pills[0] if len(pills) > 0 else "全套资料",
         "PILL2": pills[1] if len(pills) > 1 else "高清完整",
-        "PILL3": pills[2] if len(pills) > 2 else "持续更新",
+        "PILL3": pills[2] if len(pills) > 2 else "长期有效",
         "SUBLINK": _pan_phrase(_detect_pans(text), "sub_link"),
         "BURST_N": burst_n,
         "BURST_U": f"{unit}打包" if unit else "套打包",
@@ -386,7 +386,7 @@ def _parse_resource_lines(text: str) -> list[str]:
 
 
 _FILLER_ROWS = ["高清课程视频", "配套课件讲义", "课程目录清单", "专属转存链接",
-                "售后答疑指导", "多端随时观看", "永久保存不过期", "持续更新服务",
+                "售后答疑指导", "多端随时观看", "永久保存不过期", "长期有效可回看",
                 "名师实战讲解", "重点标注笔记", "案例实操演示", "学习交流群"]
 
 
@@ -519,7 +519,7 @@ def _build_complex_slots(template: str, name: str, text: str, num: str, unit: st
         arows = []
         for i, nm in enumerate(rows):
             k, kl = _klabel_of(nm)
-            arows.append({"k": k, "klabel": kl, "name": nm, "tag": ["高清完整", "系统课程", "专项讲解", "持续更新"][i % 4]})
+            arows.append({"k": k, "klabel": kl, "name": nm, "tag": ["高清完整", "系统课程", "专项讲解", "配套资料"][i % 4]})
         p1 = pills[0] if pills else "全套"
         p1n = pills[0][-3:] if pills and pills[0][-3:].isdigit() else "HD"
         stats_list = [
