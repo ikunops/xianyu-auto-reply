@@ -500,6 +500,8 @@ def _build_material_description(card_name: str, raw_text: str, slots: dict, loop
 
 def _build_complex_slots(template: str, name: str, text: str, num: str, unit: str, pills: list[str]) -> dict:
     """A-E 模板槽位构造：全部字段保证有值，资源行不足用通用行补齐"""
+    # 去掉「自动发货-」这类平台前缀，避免主标题出现「自动发货 体系梳理好了」
+    name = re.sub(r"^自动发货[-—\s]*", "", (name or "")).strip() or name
     main = name
     zh_pfx = re.match(r"([A-Za-z0-9]+)", name)
     zh_seg = re.search(r"([\u4e00-\u9fa5]{2,})", name)
