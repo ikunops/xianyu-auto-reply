@@ -535,7 +535,8 @@ def _build_complex_slots(template: str, name: str, text: str, num: str, unit: st
         return {
             "badge": "限时 · 完整版", "kicker": "体系化课程 · 全流程覆盖",
             "t_gold": main[:5], "t_white": "全套资料包",
-            "bignum": num, "unit": " " + (unit or "套"), "tail": "一次拿全",
+            "bignum": num, "unit": " " + (unit or "套"),
+            "tail": _pick_copy(name, text, "a_tail") or "一次拿全",
             "sub1": f"共 <b>{num}{unit}</b> 完整内容 · 高清 · 可回放",
             "sub2": "拍下自动秒发，" + _pan_phrase(_detect_pans(text)) + "即可长期观看",
             "panel_title": name[:20], "panel_meta": (f"{num} 项 · 全套直发" if num.isdigit() else "全套直发 · 拍下全给"),
@@ -568,7 +569,8 @@ def _build_complex_slots(template: str, name: str, text: str, num: str, unit: st
                  ("g", "📈 更新"), ("", "⚡ 秒发")]
         return {
             "badge": "2027 · 精选课程",
-            "h1": f"{main[:6]}全套", "h1s": f"共 {num}{unit} 再也不慌",
+            "h1": f"{main[:6]}全套",
+            "h1s": f"共 {num}{unit} {_pick_copy(name, text, 'b_h1s') or '一次拿全'}",
             "sub1": f'内容 <b>{num}{unit}</b> · 高清完整 · {_pan_phrase(_detect_pans(text))}',
             "sub2": "拍下秒发，转存到自己网盘就能用",
             "card_t": f"📦 资料清单（{num}{unit}）", "card_m": "拍下全给",
@@ -581,9 +583,11 @@ def _build_complex_slots(template: str, name: str, text: str, num: str, unit: st
         drows = [{"name": nm, "cat": "全套"} for nm in rows]
         return {
             "date": (f"精选课程 · NO.{num} 整理笔记" if num.isdigit() else "精选课程 · 全套整理笔记"),
-            "h1": f'{main[:6]} <span class="hl">全套整理好了</span><br>就差你<span class="hl2">上手</span>了',
+            "h1": (lambda _c: f'{main[:6]} <span class="hl">{_c[0]}</span><br>就差你<span class="hl2">{_c[1]}</span>了')(
+                _pick_copy(name, text, "d_h1") or ("内容整理好了", "用上")),
             "sub": f'共 <b>{num}{unit}</b> · 高清完整 · {_pan_phrase(_detect_pans(text))}<br>拍下自动发链接，转存到自己盘就能用',
-            "sticky_big": "长期有效", "sticky_body": "转存到自己盘<br>就不会丢",
+            "sticky_big": _pick_copy(name, text, "d_sticky") or "把内容用上",
+            "sticky_body": "转存到自己盘<br>就不会丢",
             "annot": "还有内容 拍下全给",
             "note_title": "资料清单", "note_en": "CHECK LIST",
             "more": f"…… 其余内容已打包，拍下全部可见",
@@ -592,7 +596,8 @@ def _build_complex_slots(template: str, name: str, text: str, num: str, unit: st
 
     if template == "e":
         rows = filled_rows(8)
-        pairs = [("题海千里", "一步到位"), ("资源在手", "心里不慌"), ("一次学好", "全程不愁")]
+        # 对仗主标题按资源类型选，避免数据库课出现「题海千里」这类考公话术
+        pairs = _pick_copy(name, text, "e_pairs") or [("内容齐全", "随时可用")]
         h1a, h1b = pairs[int(num) % len(pairs)] if num.isdigit() else pairs[0]
         erows = []
         for i, nm in enumerate(rows):
@@ -624,6 +629,67 @@ def _expand_loops(html: str, loops: dict) -> str:
             out.append(seg)
         return "".join(out)
     return re.sub(r"<!--LOOP:(\w+)-->(.*?)<!--/LOOP-->", repl, html, flags=re.S)
+
+
+def _resource_kind(name: str, text: str) -> str:
+    """判定资源类型：exam=考公考研等 / tech=IT技术认证 / career=职场技能 / general=通用"""
+    t = ((name or "") + " " + (text or ""))
+    if re.search(r"公考|行测|申论|事业单位|教师招聘|教资|考研|高考|中考|自考|职称|四六级|雅思|托福|考编|面试专项|押题|模考|真题|题库", t):
+        return "exam"
+    if re.search(r"数据库|达梦|金仓|openGauss|OceanBase|TDSQL|TiDB|GBase|GaussDB|K8s|Kubernetes|"
+                 r"Docker|DevOps|CI/CD|Linux|运维|SRE|云计算|虚拟化|VMware|网络|安全|渗透|CTF|"
+                 r"Java|Python|Go|Vue|前端|后端|算法|大模型|AI|LLM|MCP|架构|微服务|中间件|"
+                 r"Oracle|MySQL|Redis|Nginx|Ansible|Jenkins|Prometheus|信创", t, re.I):
+        return "tech"
+    if re.search(r"Excel|PPT|Word|办公|设计|PS|剪辑|视频|运营|自媒体|电商|副业|写作|英语|沟通|管理|财务", t, re.I):
+        return "career"
+    return "general"
+
+
+_COPY = {
+    # E 模板：对仗主标题（h1a / h1b）
+    "e_pairs": {
+        "exam":    [("题海千里", "一步到位"), ("考点在手", "心里不慌"), ("一次学好", "全程不愁")],
+        "tech":    [("体系完整", "实战落地"), ("技术在手", "从容应对"), ("一路学透", "步步为营")],
+        "career":  [("技能在手", "游刃有余"), ("方法到位", "效率翻倍"), ("学会即用", "立竿见影")],
+        "general": [("内容齐全", "随时可用"), ("一次到手", "省心省力"), ("成套整理", "拿来就用")],
+    },
+    # D 模板：主标题两段（hl / hl2）
+    "d_h1": {
+        "exam":    ("全套整理好了", "上手"),
+        "tech":    ("体系梳理好了", "吃透"),
+        "career":  ("要点整理好了", "用上"),
+        "general": ("内容整理好了", "用上"),
+    },
+    # D 模板：侧边标签
+    "d_sticky": {
+        "exam":    "把该背的背会",
+        "tech":    "把原理吃透",
+        "career":  "把方法学会",
+        "general": "把内容用上",
+    },
+    # B 模板：副标题后缀
+    "b_h1s": {
+        "exam":    "再也不慌",
+        "tech":    "逐层吃透",
+        "career":  "学完能用",
+        "general": "一次拿全",
+    },
+    # A 模板：尾部短语
+    "a_tail": {
+        "exam":    "一次拿全",
+        "tech":    "体系完整",
+        "career":  "拿来就用",
+        "general": "一次拿全",
+    },
+}
+
+
+def _pick_copy(name: str, text: str, key: str):
+    """按资源类型取文案；缺失类型回退 general"""
+    kind = _resource_kind(name, text)
+    table = _COPY.get(key) or {}
+    return table.get(kind) or table.get("general")
 
 
 def _detect_pans(text: str) -> list:
