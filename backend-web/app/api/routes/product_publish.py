@@ -502,13 +502,7 @@ def _build_complex_slots(template: str, name: str, text: str, num: str, unit: st
     """A-E 模板槽位构造：全部字段保证有值，资源行不足用通用行补齐"""
     # 去掉「自动发货-」这类平台前缀，避免主标题出现「自动发货 体系梳理好了」
     name = re.sub(r"^自动发货[-—\s]*", "", (name or "")).strip() or name
-    main = name
-    zh_pfx = re.match(r"([A-Za-z0-9]+)", name)
-    zh_seg = re.search(r"([\u4e00-\u9fa5]{2,})", name)
-    if zh_pfx and zh_seg:
-        main = (zh_pfx.group(1) + zh_seg.group(1)[:2])[:6]
-    elif zh_seg:
-        main = zh_seg.group(1)[:5]
+    main = _main_word(name, 6.0)
     n_res = int(num) if num.isdigit() else 12
     res_lines = _parse_resource_lines(text)
 
@@ -536,7 +530,7 @@ def _build_complex_slots(template: str, name: str, text: str, num: str, unit: st
         ]
         return {
             "badge": "限时 · 完整版", "kicker": "体系化课程 · 全流程覆盖",
-            "t_gold": main[:5], "t_white": "全套资料包",
+            "t_gold": _smart_cut(main, 5.0), "t_white": "全套资料包",
             "bignum": num, "unit": " " + (unit or "套"),
             "tail": _pick_copy(name, text, "a_tail") or "一次拿全",
             "sub1": f"共 <b>{num}{unit}</b> 完整内容 · 高清 · 可回放",
@@ -552,7 +546,7 @@ def _build_complex_slots(template: str, name: str, text: str, num: str, unit: st
             k, _kl = _klabel_of(nm)
             brows.append({"k": k, "klabel": k.upper() if k != "dir" else "DIR", "name": nm, "sz": "高清全套"})
         return {
-            "h1": f'{main[:8]}<span class="hl">全套</span>资料包<br>课程+资料 一次到位',
+            "h1": f'{_smart_cut(main, 8.0)}<span class="hl">全套</span>资料包<br>课程+资料 一次到位',
             "sub": f'共 <b>{num}{unit}</b>｜{_pan_phrase(_detect_pans(text))}<b>全年有效</b>｜拍下自动秒发',
             "cnt_n": num, "cnt_t": (unit or "套") + "资料",
             "crumb": name[:14], "meta": (f"{num} 项 · 全套" if num.isdigit() else "全套 · 一次到位"),
@@ -571,7 +565,7 @@ def _build_complex_slots(template: str, name: str, text: str, num: str, unit: st
                  ("g", "📈 更新"), ("", "⚡ 秒发")]
         return {
             "badge": "2027 · 精选课程",
-            "h1": f"{main[:6]}全套",
+            "h1": f"{_smart_cut(main, 6.0)}全套",
             "h1s": f"共 {num}{unit} {_pick_copy(name, text, 'b_h1s') or '一次拿全'}",
             "sub1": f'内容 <b>{num}{unit}</b> · 高清完整 · {_pan_phrase(_detect_pans(text))}',
             "sub2": "拍下秒发，转存到自己网盘就能用",
@@ -585,7 +579,7 @@ def _build_complex_slots(template: str, name: str, text: str, num: str, unit: st
         drows = [{"name": nm, "cat": "全套"} for nm in rows]
         return {
             "date": (f"精选课程 · NO.{num} 整理笔记" if num.isdigit() else "精选课程 · 全套整理笔记"),
-            "h1": (lambda _c: f'{main[:6]} <span class="hl">{_c[0]}</span><br><span class="hl2">{_c[1]}</span>')(
+            "h1": (lambda _c: f'{_smart_cut(main, 6.0)} <span class="hl">{_c[0]}</span><br><span class="hl2">{_c[1]}</span>')(
                 _pick_copy(name, text, "d_h1") or ("内容全整理", "拿来就能用")),
             "sub": f'共 <b>{num}{unit}</b> · 高清完整 · {_pan_phrase(_detect_pans(text))}<br>拍下自动发链接，转存到自己盘就能用',
             "sticky_big": _pick_copy(name, text, "d_sticky") or "把内容用上",
@@ -631,6 +625,47 @@ def _expand_loops(html: str, loops: dict) -> str:
             out.append(seg)
         return "".join(out)
     return re.sub(r"<!--LOOP:(\w+)-->(.*?)<!--/LOOP-->", repl, html, flags=re.S)
+
+
+def _visual_len(text: str) -> float:
+    """按显示宽度估算长度：中文=1，英文/数字=0.55（避免英文被过度截断）"""
+    n = 0.0
+    for ch in (text or ""):
+        n += 0.55 if ord(ch) < 128 else 1.0
+    return n
+
+
+def _smart_cut(text: str, max_visual: float) -> str:
+    """按显示宽度截断，不切断英文单词"""
+    text = text or ""
+    out = ""
+    for ch in text:
+        add = 0.55 if ord(ch) < 128 else 1.0
+        if _visual_len(out) + add > max_visual:
+            break
+        out += ch
+    return out.strip()
+
+
+def _main_word(name: str, max_visual: float = 6.0) -> str:
+    """提取主词：英文品牌整词保留，不足再接中文，总宽不超 max_visual"""
+    name = re.sub(r"^自动发货[-—\s]*", "", (name or "")).strip() or (name or "")
+    pfx = re.match(r"([A-Za-z][A-Za-z0-9\.\-]*)", name)
+    if pfx:
+        word = pfx.group(1)
+        if _visual_len(word) >= max_visual:
+            # 品牌词本身就长（如 openGauss/Kubernetes）：整词保留，不截
+            return word
+        rest = name[len(word):]
+        zh = re.search(r"([\u4e00-\u9fa5](?:[\u4e00-\u9fa5\u00b7\-\s]{0,1}[\u4e00-\u9fa5]){1,})", rest)
+        if zh:
+            room = max_visual - _visual_len(word)
+            return (word + _smart_cut(zh.group(1), room)).strip()
+        return word
+    zh = re.search(r"([\u4e00-\u9fa5](?:[\u4e00-\u9fa5\u00b7\-\s]{0,1}[\u4e00-\u9fa5]){1,})", name)
+    if zh:
+        return _smart_cut(zh.group(1), max_visual)
+    return _smart_cut(name, max_visual)
 
 
 def _resource_kind(name: str, text: str) -> str:
