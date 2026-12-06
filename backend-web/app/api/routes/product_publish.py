@@ -1045,6 +1045,30 @@ async def generate_group_variants(
                 "remark": v.get("remark") or _TPL_LABELS.get(template, template),
                 "group_key": f"card{card_id}",
             })
+
+            # 写入素材来源（关键）：发布成功后的自动绑卡靠「素材→分享链接→卡券」锚定，
+            # 缺这条记录会导致「该素材没有可锚定的分享链接，未自动绑定」→ 商品无卡券。
+            try:
+                _share_url = _first_pan_url(card.text_content or "")
+                if _share_url:
+                    from sqlalchemy import text as _sql_text
+                    _dup = (await session.execute(_sql_text(
+                        "SELECT id FROM xy_material_sources WHERE material_id=:mid"
+                    ), {"mid": material.id})).first()
+                    if not _dup:
+                        await session.execute(_sql_text(
+                            "INSERT INTO xy_material_sources "
+                            "(material_id, source_type, source_account, source_path, share_url, extract_code, "
+                            " is_primary, link_status, created_at, updated_at) "
+                            "VALUES (:mid, :stype, '', '', :url, '', 1, 'unknown', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+                        ), {
+                            "mid": material.id,
+                            "stype": "quark" if "quark" in _share_url else "other",
+                            "url": _share_url,
+                        })
+                        await session.commit()
+            except Exception as _src_exc:
+                logger.warning(f"写入素材来源失败（不影响素材生成）: {_src_exc}")
             created.append({
                 "card_id": card_id,
                 "id": material.id,
@@ -1238,6 +1262,18 @@ async def publish_batch(
         account_expected=_acc_expected,
     )
 
+    # 持久化批次任务（重启后能续跑，避免剩余条目丢失）
+    try:
+        from app.services.publish_batch_status_service import PublishBatchPersistence
+        await PublishBatchPersistence.save_batch(
+            session, batch_id, current_user.id, req.account_ids, req.material_ids,
+            batch_size=req.batch_size, rest_seconds=req.rest_seconds,
+            item_interval_seconds=req.item_interval_seconds,
+            account_material_map=amap_dicts,
+        )
+    except Exception as _pe:
+        logger.warning(f"批次持久化失败（不影响本次执行）: {_pe}")
+
     # 创建后台任务
     background_tasks.add_task(
         _run_batch_publish_background,
@@ -1265,6 +1301,19 @@ async def publish_batch(
             "skipped": [{"id": m["id"], "title": m["title"]} for m in skipped_mats],
         },
     )
+
+
+@router.get("/publish/batch/active", response_model=ApiResponse)
+async def list_active_batches(
+    current_user: User = Depends(get_current_active_user),
+) -> Dict[str, Any]:
+    """列出当前进行中的批量发布批次。
+
+    前端页面加载时调这个接口，即使换了设备/清了缓存也能看到正在跑的任务，
+    不必只依赖浏览器 sessionStorage。
+    """
+    batches = await PublishBatchStatusService.list_active_batches()
+    return ApiResponse(success=True, message="查询成功", data={"batches": batches})
 
 
 @router.get("/publish/batch/{batch_id}/status", response_model=ApiResponse)
@@ -1671,6 +1720,11 @@ async def _run_batch_publish_background(
                 await PublishBatchStatusService.mark_batch_done(batch_id)
             except Exception:
                 pass
+            try:
+                from app.services.publish_batch_status_service import PublishBatchPersistence
+                await PublishBatchPersistence.mark_done(session, batch_id)
+            except Exception as _me:
+                logger.warning(f"批次完成标记失败: {_me}")
 
 
 # ==================== 售罄自动重发（个人账号用重发次数模拟库存） ====================

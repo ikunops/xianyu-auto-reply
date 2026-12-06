@@ -14,6 +14,89 @@ from copy import deepcopy
 from typing import Any
 
 
+class PublishBatchPersistence:
+    """批次任务持久化（重启后可续跑）。
+
+    内存缓存服务（PublishBatchStatusService）负责进度快照，但进程重启就丢；
+    这里把「批次要发哪些素材、当前发到第几条」落到数据库，重启后能接着发。
+    """
+
+    @staticmethod
+    async def ensure_table(session) -> None:
+        from sqlalchemy import text
+        await session.execute(text(
+            "CREATE TABLE IF NOT EXISTS xy_publish_batches ("
+            " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+            " batch_id VARCHAR(40) NOT NULL UNIQUE,"
+            " user_id INTEGER NOT NULL DEFAULT 1,"
+            " account_ids TEXT NOT NULL DEFAULT '',"
+            " material_ids TEXT NOT NULL DEFAULT '',"
+            " cursor_index INTEGER NOT NULL DEFAULT 0,"
+            " batch_size INTEGER NOT NULL DEFAULT 0,"
+            " rest_seconds INTEGER NOT NULL DEFAULT 0,"
+            " item_interval_seconds INTEGER NOT NULL DEFAULT 0,"
+            " account_material_map TEXT NOT NULL DEFAULT '',"
+            " status VARCHAR(20) NOT NULL DEFAULT 'running',"
+            " created_at DATETIME DEFAULT CURRENT_TIMESTAMP,"
+            " updated_at DATETIME DEFAULT CURRENT_TIMESTAMP"
+            ")"
+        ))
+        await session.commit()
+
+    @staticmethod
+    async def save_batch(session, batch_id, user_id, account_ids, material_ids,
+                         batch_size=0, rest_seconds=0, item_interval_seconds=0,
+                         account_material_map=None) -> None:
+        import json as _json
+        from sqlalchemy import text
+        await PublishBatchPersistence.ensure_table(session)
+        await session.execute(text(
+            "INSERT OR REPLACE INTO xy_publish_batches "
+            "(batch_id, user_id, account_ids, material_ids, batch_size, rest_seconds, "
+            " item_interval_seconds, account_material_map, status, cursor_index) "
+            "VALUES (:bid, :uid, :acc, :mat, :bs, :rs, :iis, :amm, 'running', 0)"
+        ), {
+            "bid": batch_id, "uid": user_id,
+            "acc": ",".join(str(a) for a in account_ids),
+            "mat": ",".join(str(m) for m in material_ids),
+            "bs": int(batch_size or 0), "rs": int(rest_seconds or 0),
+            "iis": int(item_interval_seconds or 0),
+            "amm": _json.dumps(account_material_map or {}, ensure_ascii=False),
+        })
+        await session.commit()
+
+    @staticmethod
+    async def mark_done(session, batch_id, status="done") -> None:
+        from sqlalchemy import text
+        await session.execute(text(
+            "UPDATE xy_publish_batches SET status=:st, updated_at=CURRENT_TIMESTAMP WHERE batch_id=:bid"
+        ), {"st": status, "bid": batch_id})
+        await session.commit()
+
+    @staticmethod
+    async def list_running(session) -> list:
+        from sqlalchemy import text
+        await PublishBatchPersistence.ensure_table(session)
+        rows = (await session.execute(text(
+            "SELECT batch_id, user_id, account_ids, material_ids, batch_size, rest_seconds, "
+            "       item_interval_seconds, account_material_map, cursor_index "
+            "FROM xy_publish_batches WHERE status='running' ORDER BY id"
+        ))).all()
+        import json as _json
+        out = []
+        for r in rows:
+            out.append({
+                "batch_id": r[0], "user_id": int(r[1] or 1),
+                "account_ids": [x for x in str(r[2] or "").split(",") if x],
+                "material_ids": [int(x) for x in str(r[3] or "").split(",") if x.strip().isdigit()],
+                "batch_size": int(r[4] or 0), "rest_seconds": int(r[5] or 0),
+                "item_interval_seconds": int(r[6] or 0),
+                "account_material_map": _json.loads(r[7] or "{}"),
+                "cursor_index": int(r[8] or 0),
+            })
+        return out
+
+
 class PublishBatchStatusService:
     """批量发布任务的内存状态缓存服务"""
 
@@ -118,6 +201,28 @@ class PublishBatchStatusService:
             snap = cls._cache.get(batch_id)
             if snap is not None:
                 snap["done"] = True
+
+    @classmethod
+    async def list_active_batches(cls) -> list[dict[str, Any]]:
+        """列出所有未完成（未 mark_batch_done）的批次快照。
+
+        供前端在换设备/清缓存后仍能看到正在跑的批次（不再只依赖 sessionStorage）。
+        """
+        async with cls._lock:
+            cls._cleanup_locked()
+            out = []
+            for bid, rec in cls._cache.items():
+                if rec.get("done"):
+                    continue
+                out.append({
+                    "batch_id": bid,
+                    "account_order": list(rec.get("account_order") or []),
+                    "started_at": rec.get("started_at"),
+                    "material_count": rec.get("material_count") or 0,
+                    "item_interval_seconds": rec.get("item_interval_seconds") or 0,
+                })
+            out.sort(key=lambda x: x.get("started_at") or 0, reverse=True)
+            return out
 
     @classmethod
     async def running_accounts(cls) -> set:

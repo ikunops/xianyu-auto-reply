@@ -191,10 +191,22 @@ class PlaywrightSliderService:
         logger.warning(f"【{self.pure_user_id}】未找到 Playwright 浏览器目录，请先安装浏览器")
 
     def _find_browser_executable(self) -> Optional[str]:
-        """定位 Chromium 可执行文件路径。"""
-        if not is_frozen():
-            return None
-        return get_chromium_executable_path()
+        """定位 Chromium 可执行文件路径。
+
+        2026-12-06 修复：原实现有 is_frozen() 门槛（仅为 PyInstaller 打包场景设计），
+        Docker 部署时 is_frozen() 恒为 False → 直接返回 None → 不传 executable_path，
+        Playwright 便会去找 chromium_headless_shell；而镜像里只有完整 chromium-1243，
+        于是报 "Executable doesn't exist at .../chrome-headless-shell" 启动失败，
+        滑块验证过不去 → 该账号 WS 反复掉线。
+        现在无条件尝试定位（找不到仍返回 None，退回 Playwright 默认行为）。
+        """
+        try:
+            path = get_chromium_executable_path()
+            if path:
+                return path
+        except Exception:
+            pass
+        return None
 
     def _clean_singleton_lock_files(self) -> None:
         """清理 user_data_dir 中残留的 Chrome Singleton 锁文件。

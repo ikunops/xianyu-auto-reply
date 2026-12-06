@@ -12,7 +12,7 @@ import { useSearchParams } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { Layers, CheckCircle, XCircle, Clock, Play, Loader2 } from 'lucide-react'
 import { useUIStore } from '@/store/uiStore'
-import { publishBatch, getBatchStatus, getMaterials, type ProductMaterial, type BatchAccountStatus } from '@/api/productPublish'
+import { publishBatch, getBatchStatus, getActiveBatches, getMaterials, type ProductMaterial, type BatchAccountStatus } from '@/api/productPublish'
 import { getAccountDetails } from '@/api/accounts'
 import { mediaUrl } from '@/utils/mediaUrl'
 
@@ -178,22 +178,42 @@ export function BatchPublish() {
       .then(res => { if (res.success) setMaterials(res.data.list); setLoadingMaterials(false) })
       .catch(() => { setLoadingMaterials(false) })
 
-    // 恢复所有未完成的批量发布任务（多批次并行）：最后一个为主卡片，其余进并行列表
-    try {
-      const raw = sessionStorage.getItem(BATCH_IDS_STORAGE_KEY)
-      const ids: string[] = raw ? JSON.parse(raw) : []
-      ids.forEach((bid, i) => {
-        getBatchStatus(bid).then(res => {
-          if (!res.success) { removeStoredBatchId(bid); return }
-          if (i === ids.length - 1) {
-            setProgress(res.data)
-            if (!res.data.finished) startPolling(bid)
-          } else {
-            setBgBatches(prev => [...prev, { batch_id: bid, progress: res.data }])
-          }
-        }).catch(() => { /* 查询失败，保留缓存下次再试 */ })
+    // 先向后端查询「仍在进行的批次」——换设备/清缓存后也能看到，不再只依赖 sessionStorage
+    getActiveBatches()
+      .then(res => {
+        const list = (res.success && res.data?.batches) || []
+        if (list.length === 0) return
+        // 按开始时间升序：最新的作为主卡片
+        const sorted = [...list].sort((a, b) => (a.started_at || 0) - (b.started_at || 0))
+        sorted.forEach((b, i) => {
+          const bid = b.batch_id
+          storeBatchId(bid)   // 同步进本地缓存，便于后续轮询
+          getBatchStatus(bid).then(st => {
+            if (!st.success) return
+            if (i === sorted.length - 1) {
+              setProgress(st.data)
+              if (!st.data.finished) startPolling(bid)
+            } else {
+              setBgBatches(prev => prev.some(x => x.batch_id === bid) ? prev : [...prev, { batch_id: bid, progress: st.data }])
+            }
+          }).catch(() => { /* 忽略单条失败 */ })
+        })
       })
-    } catch { /* ignore */ }
+      .catch(() => { /* 后端不可用时回退到本地缓存 */ })
+      .finally(() => {
+        // 再叠加本地缓存的批次（覆盖后端已清理但本地还留着的场景）
+        try {
+          const raw = sessionStorage.getItem(BATCH_IDS_STORAGE_KEY)
+          const ids: string[] = raw ? JSON.parse(raw) : []
+          ids.forEach((bid) => {
+            if (progress?.batch_id === bid) return
+            getBatchStatus(bid).then(res => {
+              if (!res.success) { removeStoredBatchId(bid); return }
+              setBgBatches(prev => prev.some(x => x.batch_id === bid) ? prev : [...prev, { batch_id: bid, progress: res.data }])
+            }).catch(() => { /* 保留缓存下次再试 */ })
+          })
+        } catch { /* ignore */ }
+      })
 
     return () => { if (pollingRef.current) clearInterval(pollingRef.current) }
   }, [startPolling, removeStoredBatchId])

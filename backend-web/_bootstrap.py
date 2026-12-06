@@ -112,6 +112,14 @@ async def lifespan(app: FastAPI):
     logger.info(f"静态文件目录: {static_path.absolute()}")
     logger.info("所有上传子目录已创建")
     
+    # 续跑未完成的批量发布批次（重启后不会丢任务）
+    try:
+        from app.services.publish_batch_resume_service import resume_unfinished_batches
+        asyncio.create_task(resume_unfinished_batches())
+        logger.info("批量发布续跑任务已启动（扫描未完成批次）")
+    except Exception as _re:
+        logger.warning(f"批量发布续跑任务启动失败: {_re}")
+
     # 启动 Goofish 定时采集任务（可通过配置禁用）
     if settings.auto_start_crawl_jobs:
         try:

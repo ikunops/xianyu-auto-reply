@@ -254,6 +254,13 @@ export const publishBatch = (params: {
 export const getBatchStatus = (batchId: string): Promise<BatchStatusResponse> =>
   get(`${PREFIX}/publish/batch/${batchId}/status`)
 
+/** 列出后端仍在进行的批次（换设备/清缓存也能看到） */
+export const getActiveBatches = (): Promise<{
+  success: boolean
+  message: string
+  data?: { batches: { batch_id: string; account_order: string[]; started_at?: number; material_count?: number }[] }
+}> => get(`${PREFIX}/publish/batch/active`)
+
 // ==================== 图片上传 ====================
 
 /** 上传商品图片（返回本地路径供 Playwright 使用 + URL 供预览）

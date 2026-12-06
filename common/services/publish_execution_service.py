@@ -139,6 +139,47 @@ async def _bind_material_card_after_publish(
             if bound:
                 return {"card_bound": 0, "card_bind_message": ""}
 
+            # ---------- 优先：素材 group_key 直连卡券 ----------
+            # 生成多素材时 group_key 就是 card{卡券ID}，与卡券 1:1 绑定，无需反查链接。
+            # 这也覆盖「卡券来自外部链接、素材由我们生成」的场景。
+            gk_row = (
+                await fresh_session.execute(
+                    text("SELECT group_key FROM xy_product_materials WHERE id = :mid"),
+                    {"mid": int(material_id)},
+                )
+            ).first()
+            _gk = str(gk_row[0] or "") if gk_row else ""
+            if _gk.startswith("card") and _gk[4:].isdigit():
+                _direct_card_id = int(_gk[4:])
+                _exists = (
+                    await fresh_session.execute(
+                        text("SELECT id FROM xy_cards WHERE id = :i"),
+                        {"i": _direct_card_id},
+                    )
+                ).first()
+                if _exists:
+                    _matcher = CardMatcher(fresh_session)
+                    _res = await _matcher.batch_bind_cards_to_items(
+                        user_id=user_id,
+                        card_ids=[_direct_card_id],
+                        item_ids=[str(item_id)],
+                    )
+                    await fresh_session.commit()
+                    if _res.get("success_count"):
+                        logger.info(
+                            f"发布成功后自动绑定卡券 #{_direct_card_id} → 商品 {item_id}"
+                            f"（素材 {material_id} 组 {_gk}）"
+                        )
+                        return {
+                            "card_bound": 1,
+                            "card_bind_message": f"已自动绑定卡券 #{_direct_card_id} 到新商品（素材组 {_gk}）",
+                        }
+                    return {
+                        "card_bound": 0,
+                        "card_bind_message": f"卡券 #{_direct_card_id} 与该商品已绑定，无需重复绑",
+                    }
+
+            # ---------- 兜底：按分享链接反查（非组素材的旧链路） ----------
             from common.core.config import get_settings as _get_settings
             if _get_settings().is_sqlite:
                 # SQLite 无 SUBSTRING_INDEX：取原链接后按 '/s/' 在 Python 侧取尾段
@@ -165,7 +206,7 @@ async def _bind_material_card_after_publish(
                 ).all()
                 pwds = [str(r[0]).strip('/') for r in pwd_rows if r[0]]
             if not pwds:
-                return {"card_bound": 0, "card_bind_message": "该素材没有可锚定的分享链接，未自动绑定"}
+                return {"card_bound": 0, "card_bind_message": "该素材既无素材组(group_key)、也无分享链接，无法自动绑定，请手动绑卡"}
 
             card_ids = []
             for pwd in pwds:
