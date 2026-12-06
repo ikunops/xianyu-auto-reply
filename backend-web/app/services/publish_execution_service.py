@@ -29,24 +29,24 @@ from common.services.publish_execution_service import (
 )
 from common.services.xianyu_publish_service import create_xianyu_publisher
 
-_publish_semaphore: Optional[asyncio.Semaphore] = None
+_account_semaphores: Dict[str, asyncio.Semaphore] = {}
+_MAX_PARALLEL_ACCOUNTS = None
 
 
-def _get_publish_semaphore() -> asyncio.Semaphore:
-    """账号级发布并发闸门：限制同一时刻正在发布的账号数（跨批次共享）。
+def _get_account_semaphore(account_id: str) -> asyncio.Semaphore:
+    """按账号的发布闸门：同一账号内串行（保留风控节奏），不同账号互不影响。
 
-    XIANYU_MAX_PARALLEL_ACCOUNTS 环境变量可调，默认 3——
-    上限过高会叠加内存（每账号一个 chromium ≈ 200-300MB）并增加风控暴露面。
+    2026-12-07 改：原来是全局 Semaphore(3) 包住整个账号循环，而循环里有
+    单条间隔（可达 8 小时）——正在等间隔的账号会长期占着全局名额，
+    其他账号只能排队，导致「同一时间几乎只有一个账号能发」。
+    现在改成每账号一个 Semaphore(1)：账号内部仍是串行，账号之间完全并行。
+    账号数由实际账号量决定，每个账号最多 1 个 chromium。
     """
-    global _publish_semaphore
-    if _publish_semaphore is None:
-        import os
-        try:
-            limit = max(1, int(os.environ.get("XIANYU_MAX_PARALLEL_ACCOUNTS", "3")))
-        except ValueError:
-            limit = 3
-        _publish_semaphore = asyncio.Semaphore(limit)
-    return _publish_semaphore
+    sem = _account_semaphores.get(account_id)
+    if sem is None:
+        sem = asyncio.Semaphore(1)
+        _account_semaphores[account_id] = sem
+    return sem
 
 
 from common.utils.time_utils import safe_isoformat
@@ -281,7 +281,6 @@ class PublishExecutorService:
         logger.info(f"批量发布开始: batch_id={batch_id}, 账号数={len(account_ids)}, 商品数={total}")
 
         account_map = await self._get_account_map(account_ids, user_id)
-        sem = _get_publish_semaphore()
 
         tasks = [
             asyncio.create_task(self._publish_account_batch(
@@ -293,7 +292,6 @@ class PublishExecutorService:
                 batch_size=batch_size,
                 rest_seconds=rest_seconds,
                 item_interval_seconds=item_interval_seconds,
-                sem=sem,
             ))
             for aid in account_ids
         ]
@@ -333,13 +331,13 @@ class PublishExecutorService:
         batch_size: int,
         rest_seconds: int,
         item_interval_seconds: int,
-        sem: asyncio.Semaphore,
     ) -> Dict[str, Any]:
         """单账号发布协程：独立DB会话 + 独立浏览器实例；账号内逐条串行。"""
         from common.db.session import async_session_maker
 
         success_count = failed_count = card_bound_count = 0
         log_ids: List[int] = []
+        sem = _get_account_semaphore(account_id)
 
         async with async_session_maker() as session:
             log_svc = PublishLogService(session)
