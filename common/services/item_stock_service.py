@@ -68,12 +68,20 @@ async def is_workbench_account(account_id: str, cookie: str) -> bool:
         return False
 
     try:
-        result = await check_one(cookie)
+        result = await asyncio.wait_for(check_one(cookie), timeout=8.0)
+        if not isinstance(result, dict) or "workbench_enabled" not in result:
+            # 返回结构异常：视为探测失败，不缓存（避免把临时异常固化成长期结论）
+            logger.warning(f"【{account_id}】鱼小铺身份探测返回异常结构，本次不补设库存（不缓存）")
+            return False
         enabled = bool(result.get("workbench_enabled"))
+    except asyncio.TimeoutError:
+        logger.warning(f"【{account_id}】鱼小铺身份探测超时(8s)，本次不补设库存（不缓存）")
+        return False
     except Exception as exc:  # noqa: BLE001
-        logger.warning(f"【{account_id}】鱼小铺身份探测失败，本次不补设库存: {exc}")
+        logger.warning(f"【{account_id}】鱼小铺身份探测失败，本次不补设库存（不缓存）: {exc}")
         return False
 
+    # 只有「探测成功且拿到明确结论」才缓存，防止一次网络抖动导致后续全部跳过补库存
     _identity_cache[account_id] = (enabled, time.time() + _IDENTITY_TTL_SECONDS, fingerprint)
     logger.info(f"【{account_id}】鱼小铺身份探测结果: workbench_enabled={enabled}")
     return enabled
