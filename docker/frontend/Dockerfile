@@ -25,7 +25,7 @@ RUN npm run build
 
 # ====== 第二阶段：运行 ======
 # 基础镜像走 docker.io 官方名（由 buildx 的 buildkitd 镜像加速配置拉取，见流水线 BUILDKIT 配置）
-FROM nginx:1.25-alpine
+FROM docker.m.daocloud.io/nginx:1.27-alpine
 
 # 配置国内镜像源
 RUN sed -i 's|dl-cdn.alpinelinux.org|mirrors.aliyun.com|g' /etc/apk/repositories

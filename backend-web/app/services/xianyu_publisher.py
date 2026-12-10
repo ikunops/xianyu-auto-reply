@@ -2181,6 +2181,12 @@ class XianyuPublisher:
                     logger.error("❌ 发布被拦：类目在网页版不可发布（网页版暂不支持发布此分类）")
                 if result.get("failure_reason") == 'account_verify_required':
                     logger.warning("⚠️ 页面未跳转，仍停留在发布页（账号认证拦截，非内容/类目问题）")
+                    # 保存截图便于人工查看弹窗/二维码
+                    try:
+                        await self.page.screenshot(path="/app/static/publish_verify_required.png", full_page=False)
+                        logger.warning("📸 已保存认证拦截截图: /static/publish_verify_required.png")
+                    except Exception:
+                        pass
                     return
                 logger.warning("⚠️ 可能发布失败")
                 logger.warning("⚠️ 页面未跳转，仍停留在发布页")
